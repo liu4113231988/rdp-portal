@@ -1,0 +1,222 @@
+From 0885faea2df4b580762ad306a19cb50146d733e8 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:33 +0800
+Subject: [PATCH 10/11] =?UTF-8?q?test:=20=E6=96=B0=E5=A2=9E=E7=BA=AF?=
+ =?UTF-8?q?=E9=80=BB=E8=BE=91=E5=8D=95=E5=85=83=E6=B5=8B=E8=AF=95=E5=B7=A5?=
+ =?UTF-8?q?=E7=A8=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+主工程是 net10.0-windows，Linux 与 ubuntu CI 无法引用运行。新增 net10.0
+测试工程，以链接源文件的方式直接测试生产代码（不复制），覆盖 .rdp 键
+合并的保留/覆盖/顺序语义与 DES 往返、CSV 转义；主工程排除 tests 目录，
+避免测试代码被编进 WinForms 应用。
+---
+ rdp-portal.csproj                            |  7 ++
+ tests/RdpPortal.Tests/RdpFileTests.cs        | 87 ++++++++++++++++++++
+ tests/RdpPortal.Tests/RdpPortal.Tests.csproj | 25 ++++++
+ tests/RdpPortal.Tests/StringUtilTests.cs     | 48 +++++++++++
+ 4 files changed, 167 insertions(+)
+ create mode 100644 tests/RdpPortal.Tests/RdpFileTests.cs
+ create mode 100644 tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+ create mode 100644 tests/RdpPortal.Tests/StringUtilTests.cs
+
+diff --git a/rdp-portal.csproj b/rdp-portal.csproj
+index 131dc1a..3eadeda 100644
+--- a/rdp-portal.csproj
++++ b/rdp-portal.csproj
+@@ -52,4 +52,11 @@
+     <None Include="FodyWeavers.xml" />
+   </ItemGroup>
+ 
++  <!-- tests 目录属于独立测试工程，不能进入 WinForms 应用的编译项 -->
++  <ItemGroup>
++    <Compile Remove="tests/**/*.cs" />
++    <None Remove="tests/**" />
++    <EmbeddedResource Remove="tests/**" />
++  </ItemGroup>
++
+ </Project>
+\ No newline at end of file
+diff --git a/tests/RdpPortal.Tests/RdpFileTests.cs b/tests/RdpPortal.Tests/RdpFileTests.cs
+new file mode 100644
+index 0000000..2f6b87a
+--- /dev/null
++++ b/tests/RdpPortal.Tests/RdpFileTests.cs
+@@ -0,0 +1,87 @@
++using System;
++using RDP_Portal;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class RdpFileTests
++    {
++        private static readonly string[] RemovePrefixes =
++        {
++            "full address:",
++            "password",
++            "winposstr",
++            "desktopwidth:"
++        };
++
++        [Fact]
++        public void Merge_KeepsUnknownKeysAndAppendsGeneratedLines()
++        {
++            var existing = new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "full address:s:old-host",
++                "desktopwidth:i:800",
++                "audiomode:i:0"
++            };
++
++            var generated = new[]
++            {
++                "full address:s:new-host",
++                "desktopwidth:i:1920"
++            };
++
++            var result = RdpFile.Merge(existing, generated, RemovePrefixes);
++
++            Assert.Equal(new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "audiomode:i:0",
++                "full address:s:new-host",
++                "desktopwidth:i:1920"
++            }, result);
++        }
++
++        [Fact]
++        public void Merge_EmptyExisting_ReturnsGeneratedOnly()
++        {
++            var result = RdpFile.Merge(
++                Array.Empty<string>(),
++                new[] { "full address:s:host", "audiomode:i:0" },
++                RemovePrefixes);
++
++            Assert.Equal(new[] { "full address:s:host", "audiomode:i:0" }, result);
++        }
++
++        [Fact]
++        public void Merge_ReplacesEveryPasswordPrefixedLine()
++        {
++            var existing = new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "password 51:b:OLD1",
++                "password 51:b:OLD2",
++                "promptcredentialonce:i:0"
++            };
++
++            var result = RdpFile.Merge(existing, new[] { "password 51:b:NEW" }, RemovePrefixes);
++
++            Assert.Equal(new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "promptcredentialonce:i:0",
++                "password 51:b:NEW"
++            }, result);
++        }
++
++        [Fact]
++        public void Merge_WithoutPrefixes_KeepsAllExistingLines()
++        {
++            var existing = new[] { "a:i:1", "b:s:2" };
++
++            var result = RdpFile.Merge(existing, new[] { "c:i:3" }, Array.Empty<string>());
++
++            Assert.Equal(new[] { "a:i:1", "b:s:2", "c:i:3" }, result);
++        }
++    }
++}
+diff --git a/tests/RdpPortal.Tests/RdpPortal.Tests.csproj b/tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+new file mode 100644
+index 0000000..7e78b81
+--- /dev/null
++++ b/tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+@@ -0,0 +1,25 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <Nullable>enable</Nullable>
++    <LangVersion>12</LangVersion>
++    <IsPackable>false</IsPackable>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
++    <PackageReference Include="xunit" Version="2.9.3" />
++    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
++  </ItemGroup>
++
++  <!--
++    主工程是 net10.0-windows + WinForms，无法在 Linux/CI(ubuntu) 上引用运行。
++    这里直接链接纯逻辑源文件（不复制），保证测试的就是生产代码本身。
++  -->
++  <ItemGroup>
++    <Compile Include="../../src/StringUtil.cs" Link="src/StringUtil.cs" />
++    <Compile Include="../../src/RdpFile.cs" Link="src/RdpFile.cs" />
++  </ItemGroup>
++
++</Project>
+diff --git a/tests/RdpPortal.Tests/StringUtilTests.cs b/tests/RdpPortal.Tests/StringUtilTests.cs
+new file mode 100644
+index 0000000..9fc7fa2
+--- /dev/null
++++ b/tests/RdpPortal.Tests/StringUtilTests.cs
+@@ -0,0 +1,48 @@
++using System;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class StringUtilTests
++    {
++        [Theory]
++        [InlineData("p@ssw0rd")]
++        [InlineData("密码Password123")]
++        [InlineData("")]
++        public void EncryptThenDecrypt_RoundTrips(string plain)
++        {
++            var encrypted = plain.Encrypt();
++
++            Assert.Equal(plain, encrypted.Decrypt());
++        }
++
++        [Fact]
++        public void Encrypt_ProducesBase64DifferentFromPlainText()
++        {
++            const string plain = "p@ssw0rd";
++
++            var encrypted = plain.Encrypt();
++
++            Assert.NotEqual(plain, encrypted);
++            Assert.NotEmpty(Convert.FromBase64String(encrypted));
++        }
++
++        [Fact]
++        public void EscapeCsv_DoublesQuotes()
++        {
++            Assert.Equal("a\"\"b", StringUtil.EscapeCsv("a\"b"));
++        }
++
++        [Fact]
++        public void EscapeCsv_KeepsPlainFieldUnchanged()
++        {
++            Assert.Equal("plain", StringUtil.EscapeCsv("plain"));
++        }
++
++        [Fact]
++        public void EscapeCsv_NullBecomesEmptyString()
++        {
++            Assert.Equal("", StringUtil.EscapeCsv(null));
++        }
++    }
++}
+-- 
+2.47.3
+

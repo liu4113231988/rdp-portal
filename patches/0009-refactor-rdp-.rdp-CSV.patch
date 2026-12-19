@@ -1,0 +1,224 @@
+From 0c82f1440f19bc0090000e7ebd2cf22366c71533 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:30 +0800
+Subject: [PATCH 09/11] =?UTF-8?q?refactor(rdp):=20=E6=8A=BD=E5=87=BA=20.rd?=
+ =?UTF-8?q?p=20=E5=90=88=E5=B9=B6=E4=B8=8E=20CSV=20=E8=BD=AC=E4=B9=89?=
+ =?UTF-8?q?=E4=B8=BA=E5=8F=AF=E6=B5=8B=E7=BA=AF=E9=80=BB=E8=BE=91?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+PrepareRdpFile 中的键合并、MainForm 中的 CSV 转义都夹在 WinForms/IO 代码
+里，无法在非 Windows 环境验证。现在把合并逻辑落到 RdpFile.Merge（保留
+未知键、按前缀覆盖已知键），CSV 转义移到 StringUtil.EscapeCsv，行为保持
+不变，供单元测试直接覆盖。
+---
+ src/MainForm.cs   |  8 +-----
+ src/Profile.cs    | 63 +++++++++++++++++------------------------------
+ src/RdpFile.cs    | 49 +++++++++++++++++++++++++++++++++---
+ src/StringUtil.cs |  6 +++++
+ 4 files changed, 75 insertions(+), 51 deletions(-)
+
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index 9bfacb1..66ae46c 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -1147,7 +1147,7 @@ namespace RDP_Portal
+ 
+             foreach (Profile p in _config!.Profiles)
+             {
+-                sb.AppendLine($"\"{EscapeCsv(p.Name)}\",\"{EscapeCsv(p.Computer)}\",\"{EscapeCsv(p.Username)}\",\"{EscapeCsv(p.Domain)}\",\"{EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
++                sb.AppendLine($"\"{StringUtil.EscapeCsv(p.Name)}\",\"{StringUtil.EscapeCsv(p.Computer)}\",\"{StringUtil.EscapeCsv(p.Username)}\",\"{StringUtil.EscapeCsv(p.Domain)}\",\"{StringUtil.EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
+             }
+ 
+             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+@@ -1169,12 +1169,6 @@ namespace RDP_Portal
+             MessageBox.Show($"Exported {exportData.Profiles.Count} profiles and {exportData.Groups.Count} groups to {path}");
+         }
+ 
+-        private static string EscapeCsv(string value)
+-        {
+-            if (value == null) return "";
+-            return value.Replace("\"", "\"\"");
+-        }
+-
+         private void buttonImport_Click(object sender, EventArgs e)
+         {
+             try
+diff --git a/src/Profile.cs b/src/Profile.cs
+index b3b7e76..b2a2445 100644
+--- a/src/Profile.cs
++++ b/src/Profile.cs
+@@ -139,61 +139,42 @@ namespace RDP_Portal
+                     "enablecredsspsupport:",
+                 };
+ 
+-                var result = new List<string>();
+-
+-                foreach (var line in lines)
+-                {
+-                    var ok = true;
+-
+-                    foreach (var startKeyword in removeList)
+-                    {
+-                        if (line.StartsWith(startKeyword))
+-                        {
+-                            ok = false;
+-                            break;
+-                        }
+-                    }
+-
+-                    if (ok)
+-                    {
+-                        result.Add(line);
+-                    }
+-                }
++                var generated = new List<string>();
+ 
+                 if (Computer != "")
+                 {
+-                    result.Add("full address:s:" + Computer);
++                    generated.Add("full address:s:" + Computer);
+                 }
+ 
+                 if (Username != "")
+                 {
+-                    result.Add("username:s:" + Username);
++                    generated.Add("username:s:" + Username);
+                 }
+ 
+                 if (Password != "")
+                 {
+-                    result.Add("password 51:b:" + GetRDPEncryptedPassword());
++                    generated.Add("password 51:b:" + GetRDPEncryptedPassword());
+                 }
+ 
+                 if (Domain != "")
+                 {
+-                    result.Add("domain:s:" + Domain);
++                    generated.Add("domain:s:" + Domain);
+                 }
+ 
+-                result.Add("desktopwidth:i:" + DesktopWidth);
+-                result.Add("desktopheight:i:" + DesktopHeight);
+-                result.Add("screen mode id:i:" + ScreenMode);
+-                result.Add("use multimon:i:" + UseMultiMon);
+-                result.Add("session bpp:i:" + ColorDepth);
+-                result.Add("audiomode:i:" + AudioMode);
+-                result.Add("redirectprinters:i:" + RedirectPrinters);
+-                result.Add("redirectclipboard:i:" + RedirectClipboard);
+-                result.Add("redirectdrives:i:" + RedirectDrives);
+-                result.Add("redirectports:i:" + RedirectPorts);
+-                result.Add("redirectsmartcards:i:" + RedirectSmartCards);
+-                result.Add("prompt for credentials:i:" + PromptForCredentials);
+-                result.Add("authentication level:i:" + AuthenticationLevel);
+-                result.Add("enablecredsspsupport:i:" + EnableCredSSPSupport);
++                generated.Add("desktopwidth:i:" + DesktopWidth);
++                generated.Add("desktopheight:i:" + DesktopHeight);
++                generated.Add("screen mode id:i:" + ScreenMode);
++                generated.Add("use multimon:i:" + UseMultiMon);
++                generated.Add("session bpp:i:" + ColorDepth);
++                generated.Add("audiomode:i:" + AudioMode);
++                generated.Add("redirectprinters:i:" + RedirectPrinters);
++                generated.Add("redirectclipboard:i:" + RedirectClipboard);
++                generated.Add("redirectdrives:i:" + RedirectDrives);
++                generated.Add("redirectports:i:" + RedirectPorts);
++                generated.Add("redirectsmartcards:i:" + RedirectSmartCards);
++                generated.Add("prompt for credentials:i:" + PromptForCredentials);
++                generated.Add("authentication level:i:" + AuthenticationLevel);
++                generated.Add("enablecredsspsupport:i:" + EnableCredSSPSupport);
+ 
+                 var xBuffer = 10;
+                 var yBuffer = 25;
+@@ -203,13 +184,15 @@ namespace RDP_Portal
+                 var top = resolution.Size.Height / 2 - DesktopHeight / 2 - yBuffer;
+                 var right = resolution.Size.Width / 2 + DesktopWidth / 2 + xBuffer;
+                 var bottom = resolution.Size.Height / 2 + DesktopHeight / 2 + yBuffer;
+-                result.Add($"winposstr:s:0,1,{left},{top},{right},{bottom}");
++                generated.Add($"winposstr:s:0,1,{left},{top},{right},{bottom}");
+ 
+                 if (justCreated)
+                 {
+-                    result.Add("promptcredentialonce:i:0");
++                    generated.Add("promptcredentialonce:i:0");
+                 }
+ 
++                var result = RdpFile.Merge(lines, generated, removeList);
++
+                 var writer = new StreamWriter(Filename, false);
+ 
+                 foreach (var line in result)
+diff --git a/src/RdpFile.cs b/src/RdpFile.cs
+index 87b0aa4..8be5b6a 100644
+--- a/src/RdpFile.cs
++++ b/src/RdpFile.cs
+@@ -1,5 +1,46 @@
+-namespace RDP_Portal {
+-    public class RdpFile {
+-        
++using System;
++using System.Collections.Generic;
++
++namespace RDP_Portal
++{
++    /// <summary>
++    /// .rdp 文本的合并逻辑。刻意不依赖 WinForms 与文件 IO，便于单元测试。
++    /// </summary>
++    public static class RdpFile
++    {
++        /// <summary>
++        /// 保留 existing 中所有不以 removePrefixes 开头的行，再按顺序追加 generated。
++        /// 这样 mstsc 自行维护的未知键（网关、认证等）不会被本程序覆盖。
++        /// </summary>
++        public static List<string> Merge(
++            IEnumerable<string> existing,
++            IEnumerable<string> generated,
++            IEnumerable<string> removePrefixes)
++        {
++            var prefixes = new List<string>(removePrefixes);
++            var result = new List<string>();
++
++            foreach (var line in existing)
++            {
++                var keep = true;
++
++                foreach (var prefix in prefixes)
++                {
++                    if (line.StartsWith(prefix, StringComparison.Ordinal))
++                    {
++                        keep = false;
++                        break;
++                    }
++                }
++
++                if (keep)
++                {
++                    result.Add(line);
++                }
++            }
++
++            result.AddRange(generated);
++            return result;
++        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/StringUtil.cs b/src/StringUtil.cs
+index bff91f0..1424a16 100644
+--- a/src/StringUtil.cs
++++ b/src/StringUtil.cs
+@@ -29,4 +29,10 @@ public static class StringUtil {
+         return new string(Enumerable.Repeat(chars, len)
+             .Select(s => s[random.Next(s.Length)]).ToArray());
+     }
++
++    /// <summary>CSV 字段转义：把字段内的双引号翻倍。</summary>
++    public static string EscapeCsv(string? value) {
++        if (value == null) return "";
++        return value.Replace("\"", "\"\"");
++    }
+ }
+-- 
+2.47.3
+

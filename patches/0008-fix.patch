@@ -1,0 +1,81 @@
+From 066d21d1aef3ecb9019716ac49374f350eedb2c7 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:28 +0800
+Subject: [PATCH 08/11] =?UTF-8?q?fix(=E5=BC=82=E5=B8=B8):=20=E5=A2=9E?=
+ =?UTF-8?q?=E5=8A=A0=E5=85=A8=E5=B1=80=E6=9C=AA=E5=A4=84=E7=90=86=E5=BC=82?=
+ =?UTF-8?q?=E5=B8=B8=E5=85=9C=E5=BA=95=E5=B9=B6=E5=81=9C=E6=AD=A2=E5=8D=8A?=
+ =?UTF-8?q?=E5=88=9D=E5=A7=8B=E5=8C=96=E8=BF=90=E8=A1=8C?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+原程序只 Application.Run 主窗体，UI 线程与后台任务的异常无人接管；构造
+函数吞掉异常后仍以半初始化状态继续运行，问题更难定位。现挂载
+ThreadException / UnhandledException / UnobservedTaskException 统一记录到
+日志并提示，构造函数失败时直接抛出，由兜底逻辑给出明确错误。
+---
+ Program.cs      | 27 +++++++++++++++++++++++----
+ src/MainForm.cs |  3 ++-
+ 2 files changed, 25 insertions(+), 5 deletions(-)
+
+diff --git a/Program.cs b/Program.cs
+index 166eef7..75a53ae 100644
+--- a/Program.cs
++++ b/Program.cs
+@@ -1,6 +1,4 @@
+-﻿using System;
+-using System.Collections.Generic;
+-using System.Linq;
++using System;
+ using System.Threading.Tasks;
+ using System.Windows.Forms;
+ 
+@@ -13,7 +11,28 @@ namespace RDP_Portal {
+         static void Main() {
+             Application.EnableVisualStyles();
+             Application.SetCompatibleTextRenderingDefault(false);
++
++            // 统一兜底未处理异常，避免静默崩溃或带着半初始化状态继续运行
++            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
++            Application.ThreadException += (sender, e) => ReportUnhandled("UI", e.Exception);
++            AppDomain.CurrentDomain.UnhandledException += (sender, e) => ReportUnhandled("AppDomain", e.ExceptionObject as Exception);
++            TaskScheduler.UnobservedTaskException += (sender, e) => {
++                ReportUnhandled("Task", e.Exception);
++                e.SetObserved();
++            };
++
+             Application.Run(new MainForm());
+         }
++
++        private static void ReportUnhandled(string source, Exception? ex) {
++            Logger.Error($"Unhandled exception ({source})", ex);
++
++            MessageBox.Show(
++                "发生未处理的错误，详细信息已写入 rdp-portal.log。" + Environment.NewLine + Environment.NewLine +
++                (ex?.Message ?? "未知错误"),
++                "RDP Portal",
++                MessageBoxButtons.OK,
++                MessageBoxIcon.Error);
++        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index 7f8669b..9bfacb1 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -30,8 +30,9 @@ namespace RDP_Portal
+             }
+             catch (Exception ex)
+             {
++                // 不吞异常：带着未初始化的状态继续运行只会让后续操作更难定位
+                 Logger.Error("Failed to initialize MainForm", ex);
+-                MessageBox.Show("LOAD ERROR!");
++                throw;
+             }
+         }
+ 
+-- 
+2.47.3
+

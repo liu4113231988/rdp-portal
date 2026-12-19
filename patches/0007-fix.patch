@@ -1,0 +1,91 @@
+From 303b76d6aae0678ca6f9629fb4183693e98d4309 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:25 +0800
+Subject: [PATCH 07/11] =?UTF-8?q?fix(=E5=88=A0=E9=99=A4):=20=E5=88=A0?=
+ =?UTF-8?q?=E9=99=A4=E6=9D=A1=E7=9B=AE=E5=90=8E=E9=87=8D=E7=BD=AE=E9=80=89?=
+ =?UTF-8?q?=E4=B8=AD=E7=8A=B6=E6=80=81=E5=B9=B6=E9=87=8D=E9=80=89=E9=82=BB?=
+ =?UTF-8?q?=E5=B1=85?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+删除后只重建树，selectedProfile 与右侧字段仍指向已删对象，Connect 按钮
+保持可用，再点连接会为已删除条目重建 .rdp 并连上去。现在删除后清空
+选中状态、重选首个剩余条目，删到空表时再补建新条目；同时去掉重复的
+PopulateTree 调用，避免刚建的新条目又失去选中。
+---
+ src/MainForm.cs | 37 +++++++++++++++++++++++--------------
+ 1 file changed, 23 insertions(+), 14 deletions(-)
+
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index 17b343c..7f8669b 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -280,7 +280,9 @@ namespace RDP_Portal
+                     {
+                         p.Delete();
+                         _config.DeleteProfile(p);
+-                        PopulateTree();
++
++                        selectedProfile = null;
++                        PopulateTree(selectProfile: _config.Profiles.FirstOrDefault());
+                     }
+                 }
+                 else
+@@ -306,7 +308,8 @@ namespace RDP_Portal
+                             }
+                         }
+ 
+-                        PopulateTree();
++                        selectedProfile = null;
++                        PopulateTree(selectProfile: _config!.Profiles.FirstOrDefault());
+                     }
+                 }
+             });
+@@ -759,25 +762,31 @@ namespace RDP_Portal
+ 
+         private void buttonDelete_Click(object sender, EventArgs e)
+         {
++            if (treeViewProfiles.SelectedNode?.Tag is not Profile toDelete)
++            {
++                return;
++            }
++
+             var confirmResult = MessageBox.Show(
+                 "Are you sure to delete this profile?",
+                 "Confirm",
+                 MessageBoxButtons.YesNo);
+ 
+-            if (confirmResult == DialogResult.Yes)
++            if (confirmResult != DialogResult.Yes)
+             {
+-                if (treeViewProfiles.SelectedNode != null && treeViewProfiles.SelectedNode.Tag is Profile toDelete)
+-                {
+-                    toDelete.Delete();
+-                    _config!.DeleteProfile(toDelete);
+-                    PopulateTree();
++                return;
++            }
+ 
+-                    if (_config.Profiles.Count == 0)
+-                    {
+-                        AddNewProfile();
+-                        PopulateTree();
+-                    }
+-                }
++            toDelete.Delete();
++            _config!.DeleteProfile(toDelete);
++
++            // 清空选中态，避免右侧仍能对已删除的条目发起连接
++            selectedProfile = null;
++            PopulateTree(selectProfile: _config.Profiles.FirstOrDefault());
++
++            if (_config.Profiles.Count == 0)
++            {
++                AddNewProfile();
+             }
+         }
+ 
+-- 
+2.47.3
+

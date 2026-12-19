@@ -1,0 +1,247 @@
+From c6332c5df2263310ccbea2adab9edc1c038359f4 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:18 +0800
+Subject: [PATCH 05/11] =?UTF-8?q?fix(=E5=AD=98=E5=82=A8):=20=E8=BF=9E?=
+ =?UTF-8?q?=E6=8E=A5=E6=94=B9=E4=B8=BA=E6=8C=89=E6=93=8D=E4=BD=9C=E5=88=9B?=
+ =?UTF-8?q?=E5=BB=BA=E5=B9=B6=E9=9A=8F=E8=BF=9E=E6=8E=A5=E4=B8=8B=E5=8F=91?=
+ =?UTF-8?q?=20SQLCipher=20=E5=AF=86=E9=92=A5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+仓储层用 using 释放的是 DatabaseContext 持有的共享连接，而 PRAGMA key
+只在构造时执行一次；连接被释放或重开后存在丢失密钥、抛已释放对象的
+风险。改为每次操作新建连接，密钥通过 SqliteConnectionStringBuilder.Password
+下发，保证每次 Open 都重新带密钥。
+---
+ src/DatabaseContext.cs   | 68 ++++++++++++----------------------------
+ src/ProfileRepository.cs | 22 ++++++-------
+ 2 files changed, 31 insertions(+), 59 deletions(-)
+
+diff --git a/src/DatabaseContext.cs b/src/DatabaseContext.cs
+index f597c5c..d2d12c5 100644
+--- a/src/DatabaseContext.cs
++++ b/src/DatabaseContext.cs
+@@ -1,5 +1,4 @@
+ using System;
+-using System.Collections.Generic;
+ using System.IO;
+ using Microsoft.Data.Sqlite;
+ 
+@@ -9,8 +8,6 @@ namespace RDP_Portal
+     {
+         private static readonly string DbFileName = "rdp-portal.db";
+         private static readonly string EncryptionKey = "RDP-Portal-2026-Secure!@#";
+-        private readonly SqliteConnection _connection;
+-        private bool _disposed;
+ 
+         public static string DatabasePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DbFileName);
+ 
+@@ -18,9 +15,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                var dbExists = File.Exists(DatabasePath);
+-
+-                if (!dbExists)
++                if (!File.Exists(DatabasePath))
+                 {
+                     Logger.Info("Database file not found, creating new database");
+ 
+@@ -32,17 +27,9 @@ namespace RDP_Portal
+                     File.WriteAllBytes(DatabasePath, Array.Empty<byte>());
+                 }
+ 
+-                var connectionString = new SqliteConnectionStringBuilder
+-                {
+-                    DataSource = DatabasePath,
+-                    Mode = SqliteOpenMode.ReadWriteCreate
+-                }.ToString();
+-
+-                _connection = new SqliteConnection(connectionString);
+-                _connection.Open();
+-
+-                SetEncryptionKey();
+-                CreateTables();
++                using var connection = CreateConnection();
++                connection.Open();
++                CreateTables(connection);
+ 
+                 Logger.Info("Database initialized successfully");
+             }
+@@ -53,26 +40,27 @@ namespace RDP_Portal
+             }
+         }
+ 
+-        private void SetEncryptionKey()
++        /// <summary>
++        /// 为单次操作创建新连接。SQLCipher 的密钥通过连接字符串下发，
++        /// 每次 Open 都会重新执行，避免连接被释放或复用后丢失密钥。
++        /// </summary>
++        public SqliteConnection CreateConnection()
+         {
+-            try
++            var connectionString = new SqliteConnectionStringBuilder
+             {
+-                using var command = _connection.CreateCommand();
+-                command.CommandText = $"PRAGMA key = '{EncryptionKey}';";
+-                command.ExecuteNonQuery();
+-            }
+-            catch (Exception ex)
+-            {
+-                Logger.Error("Failed to set encryption key", ex);
+-                throw;
+-            }
++                DataSource = DatabasePath,
++                Mode = SqliteOpenMode.ReadWriteCreate,
++                Password = EncryptionKey
++            }.ToString();
++
++            return new SqliteConnection(connectionString);
+         }
+ 
+-        private void CreateTables()
++        private static void CreateTables(SqliteConnection connection)
+         {
+             try
+             {
+-                using var command = _connection.CreateCommand();
++                using var command = connection.CreateCommand();
+                 command.CommandText = @"
+                     CREATE TABLE IF NOT EXISTS Profiles (
+                         Id INTEGER PRIMARY KEY AUTOINCREMENT,
+@@ -128,26 +116,10 @@ namespace RDP_Portal
+             }
+         }
+ 
+-        public SqliteConnection GetConnection()
+-        {
+-            return _connection;
+-        }
+-
+         public void Dispose()
+         {
+-            if (!_disposed)
+-            {
+-                try
+-                {
+-                    _connection?.Close();
+-                    _connection?.Dispose();
+-                    _disposed = true;
+-                }
+-                catch (Exception ex)
+-                {
+-                    Logger.Error("Error disposing database connection", ex);
+-                }
+-            }
++            // 连接已改为按操作创建，此类不再持有需要释放的资源；
++            // 保留 IDisposable 以兼容现有调用方。
+         }
+     }
+ }
+diff --git a/src/ProfileRepository.cs b/src/ProfileRepository.cs
+index cdb74ab..6384217 100644
+--- a/src/ProfileRepository.cs
++++ b/src/ProfileRepository.cs
+@@ -21,7 +21,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var profiles = connection.Query<Profile>("SELECT * FROM Profiles ORDER BY Id").ToList();
+                 return profiles;
+             }
+@@ -36,7 +36,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = @"
+                     INSERT INTO Profiles (
+                         Name, Filename, Computer, Username, EncryptedPassword, Domain, GroupName,
+@@ -65,7 +65,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = @"
+                     UPDATE Profiles SET
+                         Name = @Name,
+@@ -105,7 +105,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("DELETE FROM Profiles WHERE Id = @Id", new { Id = id });
+                 Logger.Info($"Deleted profile with ID: {id}");
+             }
+@@ -120,7 +120,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 return connection.Query<Group>("SELECT * FROM Groups ORDER BY GroupName").ToList();
+             }
+             catch (Exception ex)
+@@ -134,7 +134,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = "INSERT INTO Groups (GroupName) VALUES (@GroupName); SELECT last_insert_rowid();";
+                 var id = connection.ExecuteScalar<int>(sql, group);
+                 Logger.Info($"Created group: {group.GroupName}");
+@@ -151,7 +151,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("UPDATE Groups SET GroupName = @GroupName WHERE Id = @Id", group);
+                 Logger.Info($"Updated group: {group.GroupName}");
+             }
+@@ -166,7 +166,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("DELETE FROM Groups WHERE Id = @Id", new { Id = id });
+                 Logger.Info($"Deleted group with ID: {id}");
+             }
+@@ -181,7 +181,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("DELETE FROM Groups WHERE GroupName = @GroupName", new { GroupName = groupName });
+                 Logger.Info($"Deleted group: {groupName}");
+             }
+@@ -196,7 +196,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 return connection.ExecuteScalar<string?>("SELECT Value FROM Settings WHERE Key = @Key", new { Key = key });
+             }
+             catch (Exception ex)
+@@ -210,7 +210,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = "INSERT OR REPLACE INTO Settings (Key, Value) VALUES (@Key, @Value)";
+                 connection.Execute(sql, new { Key = key, Value = value });
+             }
+-- 
+2.47.3
+

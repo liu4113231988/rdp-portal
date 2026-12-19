@@ -1,0 +1,176 @@
+From 9ec499d12edf074c11d48d64bb6e9f5d41a440c9 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:12 +0800
+Subject: [PATCH 03/11] =?UTF-8?q?feat(=E5=85=A5=E5=8F=A3):=20=E8=8F=9C?=
+ =?UTF-8?q?=E5=8D=95=E6=A0=8F=E8=A1=A5=E5=85=85=E6=96=B0=E5=BB=BA/?=
+ =?UTF-8?q?=E7=BC=96=E8=BE=91/=E5=88=A0=E9=99=A4=E5=8F=AF=E8=A7=81?=
+ =?UTF-8?q?=E5=85=A5=E5=8F=A3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+新建、编辑、删除此前只有孤儿事件处理器（无控件引用），用户只能靠
+右键菜单或未公开的快捷键操作。新增 File/Edit 菜单承载这三个动作，
+复用既有处理逻辑；窗口其余锚定布局由菜单栏自动下推。
+---
+ src/MainForm.Designer.cs | 65 ++++++++++++++++++++++++++++++++++++++++
+ src/MainForm.cs          | 27 +++++++++++++++++
+ 2 files changed, 92 insertions(+)
+
+diff --git a/src/MainForm.Designer.cs b/src/MainForm.Designer.cs
+index b0725c6..85e2fb0 100644
+--- a/src/MainForm.Designer.cs
++++ b/src/MainForm.Designer.cs
+@@ -14,6 +14,12 @@ namespace RDP_Portal {
+         private void InitializeComponent()
+         {
+             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
++            menuStripMain = new System.Windows.Forms.MenuStrip();
++            fileMenuItem = new System.Windows.Forms.ToolStripMenuItem();
++            newProfileMenuItem = new System.Windows.Forms.ToolStripMenuItem();
++            editMenuItem = new System.Windows.Forms.ToolStripMenuItem();
++            editProfileMenuItem = new System.Windows.Forms.ToolStripMenuItem();
++            deleteProfileMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+             pictureBox1 = new System.Windows.Forms.PictureBox();
+             treeViewProfiles = new System.Windows.Forms.TreeView();
+             textBoxName = new System.Windows.Forms.TextBox();
+@@ -52,6 +58,7 @@ namespace RDP_Portal {
+             buttonAbout = new System.Windows.Forms.Button();
+             checkBoxKeepOpening = new System.Windows.Forms.CheckBox();
+             ((System.ComponentModel.ISupportInitialize)pictureBox1).BeginInit();
++            menuStripMain.SuspendLayout();
+             panelSettings.SuspendLayout();
+             tableLayoutPanelSettings.SuspendLayout();
+             panelButtons.SuspendLayout();
+@@ -521,18 +528,68 @@ namespace RDP_Portal {
+             checkBoxKeepOpening.UseVisualStyleBackColor = true;
+             checkBoxKeepOpening.CheckedChanged += checkBoxKeepOpening_CheckedChanged;
+             // 
++            // menuStripMain
++            // 
++            menuStripMain.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
++            fileMenuItem,
++            editMenuItem});
++            menuStripMain.Location = new System.Drawing.Point(0, 0);
++            menuStripMain.Name = "menuStripMain";
++            menuStripMain.Size = new System.Drawing.Size(628, 28);
++            menuStripMain.TabIndex = 0;
++            // 
++            // fileMenuItem
++            // 
++            fileMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
++            newProfileMenuItem});
++            fileMenuItem.Name = "fileMenuItem";
++            fileMenuItem.Size = new System.Drawing.Size(44, 24);
++            fileMenuItem.Text = "&File";
++            // 
++            // newProfileMenuItem
++            // 
++            newProfileMenuItem.Name = "newProfileMenuItem";
++            newProfileMenuItem.Size = new System.Drawing.Size(180, 26);
++            newProfileMenuItem.Text = "&New Connection";
++            newProfileMenuItem.Click += menuNewProfile_Click;
++            // 
++            // editMenuItem
++            // 
++            editMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
++            editProfileMenuItem,
++            deleteProfileMenuItem});
++            editMenuItem.Name = "editMenuItem";
++            editMenuItem.Size = new System.Drawing.Size(47, 24);
++            editMenuItem.Text = "&Edit";
++            // 
++            // editProfileMenuItem
++            // 
++            editProfileMenuItem.Name = "editProfileMenuItem";
++            editProfileMenuItem.Size = new System.Drawing.Size(180, 26);
++            editProfileMenuItem.Text = "&Edit Selected";
++            editProfileMenuItem.Click += menuEditProfile_Click;
++            // 
++            // deleteProfileMenuItem
++            // 
++            deleteProfileMenuItem.Name = "deleteProfileMenuItem";
++            deleteProfileMenuItem.Size = new System.Drawing.Size(180, 26);
++            deleteProfileMenuItem.Text = "&Delete Selected";
++            deleteProfileMenuItem.Click += menuDeleteProfile_Click;
++            // 
+             // MainForm
+             // 
+             AutoScaleDimensions = new System.Drawing.SizeF(7F, 17F);
+             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+             BackColor = System.Drawing.SystemColors.Control;
+             ClientSize = new System.Drawing.Size(628, 658);
++            Controls.Add(menuStripMain);
+             Controls.Add(panelSettings);
+             Controls.Add(textBoxName);
+             Controls.Add(treeViewProfiles);
+             Controls.Add(pictureBox1);
+             Controls.Add(panelBottom);
+             Icon = (System.Drawing.Icon)resources.GetObject("$this.Icon");
++            MainMenuStrip = menuStripMain;
+             Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+             MinimumSize = new System.Drawing.Size(600, 697);
+             Name = "MainForm";
+@@ -540,6 +597,8 @@ namespace RDP_Portal {
+             FormClosing += MainForm_FormClosing;
+             Load += MainForm_Load;
+             ((System.ComponentModel.ISupportInitialize)pictureBox1).EndInit();
++            menuStripMain.ResumeLayout(false);
++            menuStripMain.PerformLayout();
+             panelSettings.ResumeLayout(false);
+             tableLayoutPanelSettings.ResumeLayout(false);
+             tableLayoutPanelSettings.PerformLayout();
+@@ -551,6 +610,12 @@ namespace RDP_Portal {
+         }
+ 
+         private System.Windows.Forms.PictureBox pictureBox1;
++        private System.Windows.Forms.MenuStrip menuStripMain;
++        private System.Windows.Forms.ToolStripMenuItem fileMenuItem;
++        private System.Windows.Forms.ToolStripMenuItem newProfileMenuItem;
++        private System.Windows.Forms.ToolStripMenuItem editMenuItem;
++        private System.Windows.Forms.ToolStripMenuItem editProfileMenuItem;
++        private System.Windows.Forms.ToolStripMenuItem deleteProfileMenuItem;
+         private System.Windows.Forms.TreeView treeViewProfiles;
+         private System.Windows.Forms.TextBox textBoxName;
+         private System.Windows.Forms.Panel panelSettings;
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index c70876e..f7a5b45 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -709,6 +709,33 @@ namespace RDP_Portal
+             EditMode = true;
+         }
+ 
++        private void menuNewProfile_Click(object? sender, EventArgs e)
++        {
++            if (_config == null)
++            {
++                return;
++            }
++
++            AddNewProfile();
++        }
++
++        private void menuEditProfile_Click(object? sender, EventArgs e)
++        {
++            if (treeViewProfiles.SelectedNode?.Tag is Profile)
++            {
++                SelectProfile(true);
++                EditMode = true;
++            }
++        }
++
++        private void menuDeleteProfile_Click(object? sender, EventArgs e)
++        {
++            if (treeViewProfiles.SelectedNode?.Tag is Profile)
++            {
++                buttonDelete_Click(this, EventArgs.Empty);
++            }
++        }
++
+         private void buttonCancel_Click(object sender, EventArgs e)
+         {
+             EditMode = false;
+-- 
+2.47.3
+

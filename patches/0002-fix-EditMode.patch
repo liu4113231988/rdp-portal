@@ -1,0 +1,33 @@
+From 0b9b0c8f7cb0e31d7898ef18d89561808c9feb26 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 00:11:09 +0800
+Subject: [PATCH 02/11] =?UTF-8?q?fix(=E7=BC=96=E8=BE=91=E5=99=A8):=20?=
+ =?UTF-8?q?=E4=BF=AE=E6=AD=A3=20EditMode=20=E7=8A=B6=E6=80=81=E6=9C=AA?=
+ =?UTF-8?q?=E5=9B=9E=E5=86=99=E5=AD=97=E6=AE=B5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+setter 只切换控件可见性，从未写回 _editMode，导致 getter 恒为 false：
+Ctrl+S 的保存分支永不执行，Delete 键在编辑态也能直接触发删除。
+现补齐字段回写，恢复快捷键判断的实际语义。
+---
+ src/MainForm.cs | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index d88d0b9..c70876e 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -459,6 +459,8 @@ namespace RDP_Portal
+             get => _editMode;
+             set
+             {
++                _editMode = value;
++
+                 buttonSave.Visible = value;
+                 buttonCancel.Visible = value;
+                 buttonOptions.Enabled = !value;
+-- 
+2.47.3
+
