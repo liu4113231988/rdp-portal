@@ -471,6 +471,8 @@ namespace RDP_Portal
             get => _editMode;
             set
             {
+                _editMode = value;
+
                 buttonSave.Visible = value;
                 buttonCancel.Visible = value;
                 buttonOptions.Enabled = !value;
