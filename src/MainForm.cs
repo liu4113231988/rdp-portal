@@ -269,7 +269,7 @@ namespace RDP_Portal
                     var newName = Prompt.ShowDialog("Rename group:", "Rename Group", oldName);
                     if (!String.IsNullOrWhiteSpace(newName) && !string.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase))
                     {
-                        var group = _config.Groups.Where(t => string.Equals(t.GroupName, oldName, StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
+                    var group = (_config.Groups ?? new List<Group>()).Where(t => string.Equals(t.GroupName, oldName, StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
                         if (group != null)
                         {
                             group.GroupName = newName;
@@ -284,7 +284,7 @@ namespace RDP_Portal
                             }
                         }
 
-                        _config.Groups = _config.Groups.OrderBy(t => t.GroupName).ToList();
+                        _config.Groups = (_config.Groups ?? new List<Group>()).OrderBy(t => t.GroupName).ToList();
                         _config.SaveGroups();
 
                         PopulateTree();
@@ -1268,6 +1268,129 @@ namespace RDP_Portal
             return GroupNameOfNode(node.Parent);
         }
 
+        /// <summary>导出列顺序，无表头的 CSV 按此顺序解析。</summary>
+        private static readonly string[] CsvColumns =
+        {
+            "Name", "Computer", "Username", "Domain", "GroupName", "DesktopWidth", "DesktopHeight",
+            "ScreenMode", "ColorDepth", "AudioMode", "RedirectPrinters", "RedirectClipboard",
+            "RedirectDrives", "RedirectPorts", "RedirectSmartCards", "PromptForCredentials"
+        };
+
+        private void ImportCsv(string path)
+        {
+            List<Profile> profiles;
+            try
+            {
+                profiles = ParseCsvProfiles(File.ReadAllText(path));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Failed to parse CSV", ex);
+                ShowError("导入失败", "CSV 解析失败。", ex.Message);
+                return;
+            }
+
+            if (profiles.Count == 0)
+            {
+                ShowError("导入失败", "CSV 中没有有效条目。", "至少需要 Name 与 Computer 两列。");
+                return;
+            }
+
+            // 导入的 .rdp 属于原机器，清空后按当前名称重新生成
+            foreach (var profile in profiles)
+            {
+                profile.Filename = "";
+            }
+
+            _config!.ImportProfiles(profiles);
+            PopulateTree(_config.Profiles.LastOrDefault());
+            labelStatus.Text = $"已导入 {profiles.Count} 个条目";
+
+            MessageBox.Show($"已导入 {profiles.Count} 个条目。", "导入完成",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// 把导出格式的 CSV 映射为条目：首行含 Name 与 Computer 时按列名匹配，
+        /// 否则按导出顺序解析；缺少必填列的行走跳过。
+        /// </summary>
+        private static List<Profile> ParseCsvProfiles(string text)
+        {
+            var rows = Csv.Parse(text);
+            var result = new List<Profile>();
+            if (rows.Count == 0)
+            {
+                return result;
+            }
+
+            var header = rows[0];
+            var hasHeader = header.Any(c => string.Equals(c.Trim(), "Name", StringComparison.OrdinalIgnoreCase))
+                && header.Any(c => string.Equals(c.Trim(), "Computer", StringComparison.OrdinalIgnoreCase));
+
+            int IndexOf(string column)
+            {
+                if (!hasHeader)
+                {
+                    return Array.IndexOf(CsvColumns, column);
+                }
+
+                for (var i = 0; i < header.Count; i++)
+                {
+                    if (string.Equals(header[i].Trim(), column, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
+                }
+
+                return -1;
+            }
+
+            string Field(List<string> row, string column)
+            {
+                var index = IndexOf(column);
+                return index >= 0 && index < row.Count ? row[index].Trim() : "";
+            }
+
+            int FieldInt(List<string> row, string column, int fallback)
+            {
+                var raw = Field(row, column);
+                return Int32.TryParse(raw, out var value) ? value : fallback;
+            }
+
+            for (var i = hasHeader ? 1 : 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                var name = Field(row, "Name");
+                var computer = Field(row, "Computer");
+                if (name.Length == 0 || computer.Length == 0)
+                {
+                    continue;
+                }
+
+                result.Add(new Profile
+                {
+                    Name = name,
+                    Computer = computer,
+                    Username = Field(row, "Username"),
+                    Domain = Field(row, "Domain"),
+                    GroupName = Field(row, "GroupName"),
+                    DesktopWidth = FieldInt(row, "DesktopWidth", 1280),
+                    DesktopHeight = FieldInt(row, "DesktopHeight", 720),
+                    ScreenMode = FieldInt(row, "ScreenMode", 1),
+                    ColorDepth = FieldInt(row, "ColorDepth", 24),
+                    AudioMode = FieldInt(row, "AudioMode", 0),
+                    RedirectPrinters = FieldInt(row, "RedirectPrinters", 1),
+                    RedirectClipboard = FieldInt(row, "RedirectClipboard", 1),
+                    RedirectDrives = FieldInt(row, "RedirectDrives", 0),
+                    RedirectPorts = FieldInt(row, "RedirectPorts", 0),
+                    RedirectSmartCards = FieldInt(row, "RedirectSmartCards", 0),
+                    PromptForCredentials = FieldInt(row, "PromptForCredentials", 0)
+                });
+            }
+
+            return result;
+        }
+
         /// <summary>按最近的连接历史填充子菜单；条目已删除时置灰。</summary>
         private void FillRecentConnections(ToolStripMenuItem parent)
         {
@@ -1615,9 +1738,15 @@ namespace RDP_Portal
             {
                 using (var ofd = new OpenFileDialog())
                 {
-                    ofd.Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*";
+                    ofd.Filter = "JSON files (*.json)|*.json|CSV files (*.csv)|*.csv|All files (*.*)|*.*";
                     if (ofd.ShowDialog(this) == DialogResult.OK)
                     {
+                        if (ofd.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ImportCsv(ofd.FileName);
+                            return;
+                        }
+
                         var json = System.IO.File.ReadAllText(ofd.FileName);
                         List<Profile>? profileList = null;
                         List<Group>? groupList = null;
