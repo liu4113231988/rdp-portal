@@ -102,6 +102,10 @@ namespace RDP_Portal
                     }
                     Filename = Path.Combine(Config.rdpDir, name + ".rdp");
                 }
+                else
+                {
+                    Filename = Config.ResolveRdpFilename(Filename);
+                }
 
                 if (!File.Exists(Filename))
                 {
@@ -228,9 +232,10 @@ namespace RDP_Portal
         {
             try
             {
-                if (File.Exists(Filename))
+                var path = Config.ResolveRdpFilename(Filename);
+                if (File.Exists(path))
                 {
-                    File.Delete(Filename);
+                    File.Delete(path);
                 }
             }
             catch (Exception ex)
