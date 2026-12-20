@@ -232,5 +232,58 @@ namespace RDP_Portal
         {
             SetSetting(key, value ? "true" : "false");
         }
+
+        /// <summary>记录一次连接；失败只记日志，不影响连接本身。</summary>
+        public void InsertHistory(Profile profile)
+        {
+            try
+            {
+                using var connection = _context.CreateConnection();
+                connection.Open();
+
+                using var command = connection.CreateCommand();
+                command.CommandText = @"INSERT INTO ConnectionHistory (ProfileId, ProfileName, Computer)
+                                        VALUES (@id, @name, @computer)";
+                command.Parameters.AddWithValue("@id", profile.Id);
+                command.Parameters.AddWithValue("@name", profile.Name);
+                command.Parameters.AddWithValue("@computer", profile.Computer);
+                command.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"Failed to record connection history: {ex.Message}");
+            }
+        }
+
+        /// <summary>按时间倒序取最近的连接记录。</summary>
+        public List<ConnectionHistoryEntry> GetRecentHistory(int limit = 10)
+        {
+            var result = new List<ConnectionHistoryEntry>();
+
+            using var connection = _context.CreateConnection();
+            connection.Open();
+
+            using var command = connection.CreateCommand();
+            command.CommandText = @"SELECT Id, ProfileId, ProfileName, Computer, ConnectedAt
+                                    FROM ConnectionHistory
+                                    ORDER BY Id DESC
+                                    LIMIT @limit";
+            command.Parameters.AddWithValue("@limit", limit);
+
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                result.Add(new ConnectionHistoryEntry
+                {
+                    Id = reader.GetInt32(0),
+                    ProfileId = reader.GetInt32(1),
+                    ProfileName = reader.GetString(2),
+                    Computer = reader.GetString(3),
+                    ConnectedAt = reader.GetString(4)
+                });
+            }
+
+            return result;
+        }
     }
 }

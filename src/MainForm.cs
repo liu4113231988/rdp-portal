@@ -480,6 +480,16 @@ namespace RDP_Portal
                 }
             };
 
+            // S2：最近连接 / 备份恢复 / 日志查看，沿用右键菜单入口
+            var recentItem = new ToolStripMenuItem("Recent Connections");
+            recentItem.DropDownOpening += (s, ev) => FillRecentConnections(recentItem);
+
+            cms.Items.Add(new ToolStripSeparator());
+            cms.Items.Add(recentItem);
+            cms.Items.Add(new ToolStripMenuItem("Backup...", null, (s, ev) => BackupNow()));
+            cms.Items.Add(new ToolStripMenuItem("Restore...", null, (s, ev) => RestoreNow()));
+            cms.Items.Add(new ToolStripMenuItem("View Log...", null, (s, ev) => ShowLog()));
+
             treeViewProfiles.ContextMenuStrip = cms;
         }
 
@@ -633,6 +643,7 @@ namespace RDP_Portal
             try
             {
                 Logger.Info($"Connecting to {profile.Computer} with profile {profile.Name}");
+                new ProfileRepository(new DatabaseContext()).InsertHistory(profile);
                 var exeProcess = Process.Start(startInfo) ?? throw new InvalidOperationException();
                 _ = Task.Run(() =>
                 {
@@ -1253,6 +1264,172 @@ namespace RDP_Portal
         private static string GroupNameOfProfileNode(TreeNode node)
         {
             return GroupNameOfNode(node.Parent);
+        }
+
+        /// <summary>按最近的连接历史填充子菜单；条目已删除时置灰。</summary>
+        private void FillRecentConnections(ToolStripMenuItem parent)
+        {
+            parent.DropDownItems.Clear();
+
+            try
+            {
+                var entries = new ProfileRepository(new DatabaseContext()).GetRecentHistory(10);
+                if (entries.Count == 0)
+                {
+                    parent.DropDownItems.Add(new ToolStripMenuItem("(no history)") { Enabled = false });
+                    return;
+                }
+
+                foreach (var entry in entries)
+                {
+                    var target = _config?.Profiles.FirstOrDefault(p => p.Id == entry.ProfileId);
+                    var item = new ToolStripMenuItem($"{entry.ProfileName} — {entry.Computer}")
+                    {
+                        Enabled = target != null,
+                        ToolTipText = entry.ConnectedAt
+                    };
+
+                    if (target != null)
+                    {
+                        var profileId = entry.ProfileId;
+                        item.Click += (s, ev) => ConnectById(profileId);
+                    }
+
+                    parent.DropDownItems.Add(item);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"Failed to load connection history: {ex.Message}");
+                parent.DropDownItems.Add(new ToolStripMenuItem("(unavailable)") { Enabled = false });
+            }
+        }
+
+        private void ConnectById(int profileId)
+        {
+            var profile = _config?.Profiles.FirstOrDefault(p => p.Id == profileId);
+            if (profile == null || !ConfirmLeaveDirty())
+            {
+                return;
+            }
+
+            var node = FindProfileNode(profile);
+            if (node == null)
+            {
+                return;
+            }
+
+            _suppressLeavePrompt = true;
+            try
+            {
+                treeViewProfiles.SelectedNode = node;
+            }
+            finally
+            {
+                _suppressLeavePrompt = false;
+            }
+
+            SelectProfile(true);
+            EditMode = false;
+            buttonConnect_Click(buttonConnect, EventArgs.Empty);
+        }
+
+        private TreeNode? FindProfileNode(Profile profile)
+        {
+            foreach (TreeNode group in treeViewProfiles.Nodes)
+            {
+                foreach (TreeNode node in group.Nodes)
+                {
+                    if (ReferenceEquals(node.Tag, profile))
+                    {
+                        return node;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private void BackupNow()
+        {
+            try
+            {
+                var path = AppBackup.CreateBackup();
+                MessageBox.Show("Backup created:" + Environment.NewLine + path, "Backup",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Backup failed", ex);
+                MessageBox.Show("Backup failed: " + ex.Message, "Backup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void RestoreNow()
+        {
+            try
+            {
+                using var ofd = new OpenFileDialog { Filter = "Backup (*.zip)|*.zip|All files (*.*)|*.*" };
+                if (ofd.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+
+                var confirm = MessageBox.Show(
+                    "覆盖当前的数据库、.rdp 文件与日志？建议先备份。",
+                    "Restore",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+
+                if (confirm != DialogResult.Yes)
+                {
+                    return;
+                }
+
+                var count = AppBackup.RestoreBackup(ofd.FileName);
+                MessageBox.Show($"Restored {count} file(s). Please restart RDP Portal.", "Restore",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Restore failed", ex);
+                MessageBox.Show("Restore failed: " + ex.Message, "Restore", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ShowLog()
+        {
+            try
+            {
+                var path = Logger.GetLogPath();
+                var text = File.Exists(path) ? File.ReadAllText(path) : "(log file is empty)";
+
+                using var form = new Form
+                {
+                    Text = "Log",
+                    Width = 760,
+                    Height = 520,
+                    StartPosition = FormStartPosition.CenterParent,
+                    MinimizeBox = false
+                };
+
+                form.Controls.Add(new TextBox
+                {
+                    Multiline = true,
+                    ReadOnly = true,
+                    Dock = DockStyle.Fill,
+                    ScrollBars = ScrollBars.Both,
+                    WordWrap = false,
+                    Text = text
+                });
+
+                form.ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Failed to open log", ex);
+                MessageBox.Show("Failed to open log: " + ex.Message, "Log", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         /// <summary>按搜索词重建树，尽量保留当前选中项，且不触发"未保存"提示。</summary>
