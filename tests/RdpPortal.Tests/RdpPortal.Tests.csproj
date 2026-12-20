@@ -22,6 +22,7 @@
     <Compile Include="../../src/RdpFile.cs" Link="src/RdpFile.cs" />
     <Compile Include="../../src/GroupLayout.cs" Link="src/GroupLayout.cs" />
     <Compile Include="../../src/Csv.cs" Link="src/Csv.cs" />
+    <Compile Include="../../src/CsvProfiles.cs" Link="src/CsvProfiles.cs" />
   </ItemGroup>
 
 </Project>
