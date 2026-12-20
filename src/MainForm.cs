@@ -634,7 +634,7 @@ namespace RDP_Portal
             {
                 Logger.Info($"Connecting to {profile.Computer} with profile {profile.Name}");
                 var exeProcess = Process.Start(startInfo) ?? throw new InvalidOperationException();
-                Task.Run(() =>
+                _ = Task.Run(() =>
                 {
                     try
                     {
