@@ -1,0 +1,124 @@
+From ebd6135f3273db788ef187fbe36873ba27f974b9 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:55:18 +0800
+Subject: [PATCH 19/20] =?UTF-8?q?feat(=E7=8A=B6=E6=80=81=E6=A0=8F):=20?=
+ =?UTF-8?q?=E5=A2=9E=E5=8A=A0=E5=BA=95=E9=83=A8=E7=8A=B6=E6=80=81=E6=A0=8F?=
+ =?UTF-8?q?=E6=98=BE=E7=A4=BA=E6=9D=A1=E7=9B=AE=E6=A6=82=E5=86=B5=E4=B8=8E?=
+ =?UTF-8?q?=E8=BF=9E=E6=8E=A5=E7=8A=B6=E6=80=81?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+状态栏以 Dock=Bottom 加在窗体底部，窗体高度同步增加 22px，原有锚定控件的
+坐标与高度不变，因此底部面板仍停在状态栏上方，不重叠。内容随操作更新：启动
+显示条目/分组数量，连接后显示目标，备份/恢复后显示结果。
+---
+ src/MainForm.Designer.cs | 26 ++++++++++++++++++++++++--
+ src/MainForm.cs          |  4 ++++
+ 2 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/src/MainForm.Designer.cs b/src/MainForm.Designer.cs
+index e9d69aa..db15bb7 100644
+--- a/src/MainForm.Designer.cs
++++ b/src/MainForm.Designer.cs
+@@ -15,6 +15,8 @@ namespace RDP_Portal {
+         {
+             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
+             pictureBox1 = new System.Windows.Forms.PictureBox();
++            statusStrip = new System.Windows.Forms.StatusStrip();
++            labelStatus = new System.Windows.Forms.ToolStripStatusLabel();
+             textBoxSearch = new System.Windows.Forms.TextBox();
+             labelEmptyState = new System.Windows.Forms.Label();
+             treeViewProfiles = new System.Windows.Forms.TreeView();
+@@ -127,6 +129,23 @@ namespace RDP_Portal {
+             labelEmptyState.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+             labelEmptyState.Visible = false;
+             // 
++            // statusStrip
++            // 
++            statusStrip.Dock = System.Windows.Forms.DockStyle.Bottom;
++            statusStrip.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
++            labelStatus});
++            statusStrip.Location = new System.Drawing.Point(0, 658);
++            statusStrip.Name = "statusStrip";
++            statusStrip.Size = new System.Drawing.Size(628, 22);
++            statusStrip.TabIndex = 20;
++            // 
++            // labelStatus
++            // 
++            labelStatus.Name = "labelStatus";
++            labelStatus.Spring = true;
++            labelStatus.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
++            labelStatus.Text = "就绪";
++            // 
+             // panelSettings
+             // 
+             panelSettings.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+@@ -550,8 +569,9 @@ namespace RDP_Portal {
+             AutoScaleDimensions = new System.Drawing.SizeF(7F, 17F);
+             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+             BackColor = System.Drawing.SystemColors.Control;
+-            ClientSize = new System.Drawing.Size(628, 658);
++            ClientSize = new System.Drawing.Size(628, 680);
+             Controls.Add(labelEmptyState);
++            Controls.Add(statusStrip);
+             Controls.Add(textBoxSearch);
+             Controls.Add(panelSettings);
+             Controls.Add(textBoxName);
+@@ -560,7 +580,7 @@ namespace RDP_Portal {
+             Controls.Add(panelBottom);
+             Icon = (System.Drawing.Icon)resources.GetObject("$this.Icon");
+             Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+-            MinimumSize = new System.Drawing.Size(600, 697);
++            MinimumSize = new System.Drawing.Size(600, 720);
+             Name = "MainForm";
+             Text = "RDP Portal";
+             FormClosing += MainForm_FormClosing;
+@@ -577,6 +597,8 @@ namespace RDP_Portal {
+         }
+ 
+         private System.Windows.Forms.PictureBox pictureBox1;
++        private System.Windows.Forms.StatusStrip statusStrip;
++        private System.Windows.Forms.ToolStripStatusLabel labelStatus;
+         private System.Windows.Forms.TextBox textBoxSearch;
+         private System.Windows.Forms.Label labelEmptyState;
+         private System.Windows.Forms.TreeView treeViewProfiles;
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index 63a8159..319c59e 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -154,6 +154,7 @@ namespace RDP_Portal
+             textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
+ 
+             checkBoxKeepOpening.Checked = _config.KeepOpening;
++            labelStatus.Text = $"就绪 · {_config.Profiles.Count} 个条目 · {(_config.Groups?.Count ?? 0)} 个分组";
+             // Restore window position and size
+             if (_config.WindowLeft >= 0 && _config.WindowTop >= 0)
+             {
+@@ -644,6 +645,7 @@ namespace RDP_Portal
+             {
+                 Logger.Info($"Connecting to {profile.Computer} with profile {profile.Name}");
+                 new ProfileRepository(new DatabaseContext()).InsertHistory(profile);
++                labelStatus.Text = $"已连接：{profile.Name} — {profile.Computer}";
+                 var exeProcess = Process.Start(startInfo) ?? throw new InvalidOperationException();
+                 _ = Task.Run(() =>
+                 {
+@@ -1355,6 +1357,7 @@ namespace RDP_Portal
+             try
+             {
+                 var path = AppBackup.CreateBackup();
++                labelStatus.Text = "备份完成：" + Path.GetFileName(path);
+                 MessageBox.Show("Backup created:" + Environment.NewLine + path, "Backup",
+                     MessageBoxButtons.OK, MessageBoxIcon.Information);
+             }
+@@ -1387,6 +1390,7 @@ namespace RDP_Portal
+                 }
+ 
+                 var count = AppBackup.RestoreBackup(ofd.FileName);
++                labelStatus.Text = "已恢复备份，重启后生效";
+                 MessageBox.Show($"Restored {count} file(s). Please restart RDP Portal.", "Restore",
+                     MessageBoxButtons.OK, MessageBoxIcon.Information);
+             }
+-- 
+2.47.3
+
