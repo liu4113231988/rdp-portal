@@ -216,7 +216,7 @@ namespace RDP_Portal
                     var groupName = "";
                     if (treeViewProfiles.SelectedNode != null && !(treeViewProfiles.SelectedNode.Tag is Profile))
                     {
-                        groupName = treeViewProfiles.SelectedNode.Text;
+                        groupName = GroupNameOfNode(treeViewProfiles.SelectedNode);
                     }
                     var p = new Profile() { JustAdded = true, GroupName = groupName };
                     _config.Profiles.Add(p);
@@ -243,11 +243,16 @@ namespace RDP_Portal
                 }
                 else
                 {
-                    var oldName = treeViewProfiles.SelectedNode.Text;
+                    var oldName = GroupNameOfNode(treeViewProfiles.SelectedNode);
+                    if (oldName == "")
+                    {
+                        // 未分组是聚合视图，不是真实分组，不参与重命名
+                        return;
+                    }
                     var newName = Prompt.ShowDialog("Rename group:", "Rename Group", oldName);
                     if (!String.IsNullOrWhiteSpace(newName) && !string.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase))
                     {
-                        var group = _config.Groups.Where(t => t.GroupName == oldName).FirstOrDefault();
+                        var group = _config.Groups.Where(t => string.Equals(t.GroupName, oldName, StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
                         if (group != null)
                         {
                             group.GroupName = newName;
@@ -255,7 +260,7 @@ namespace RDP_Portal
 
                         foreach (var p in _config.Profiles)
                         {
-                            if (!String.IsNullOrWhiteSpace(p.GroupName) && p.GroupName == oldName)
+                            if (!String.IsNullOrWhiteSpace(p.GroupName) && string.Equals(p.GroupName, oldName, StringComparison.OrdinalIgnoreCase))
                             {
                                 p.GroupName = newName;
                         _config!.Save();
@@ -285,11 +290,18 @@ namespace RDP_Portal
                 }
                 else
                 {
-                    var grp = treeViewProfiles.SelectedNode.Text;
+                    var grp = GroupNameOfNode(treeViewProfiles.SelectedNode);
+                    if (grp == "")
+                    {
+                        // 未分组是聚合视图，删除它等于批量删除散落条目，必须挡掉
+                        MessageBox.Show("「未分组」不是真实分组，无法删除。", "Delete Group", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+
                     var ok = MessageBox.Show("Delete group '" + grp + "' and all its profiles?", "Delete Group", MessageBoxButtons.YesNo);
                     if (ok == DialogResult.Yes)
                     {
-                        var items = _config.Profiles.Where(x => (x.GroupName ?? "") == grp).ToList();
+                        var items = _config.Profiles.Where(x => string.Equals(x.GroupName ?? "", grp, StringComparison.OrdinalIgnoreCase)).ToList();
                         foreach (var ip in items)
                         {
                             ip.Delete();
@@ -495,11 +507,11 @@ namespace RDP_Portal
                 var sel = treeViewProfiles.SelectedNode;
                 if (sel.Tag is Profile)
                 {
-                    groupName = sel.Parent?.Text ?? "";
+                    groupName = GroupNameOfProfileNode(sel);
                 }
                 else
                 {
-                    groupName = sel.Text;
+                    groupName = GroupNameOfNode(sel);
                 }
             }
 
@@ -935,14 +947,14 @@ namespace RDP_Portal
                     string targetGroupName;
                     if (targetNode.Tag is Profile)
                     {
-                        targetGroupName = targetNode.Parent?.Text ?? "";
+                        targetGroupName = GroupNameOfProfileNode(targetNode);
                     }
                     else
                     {
-                        targetGroupName = targetNode.Text;
+                        targetGroupName = GroupNameOfNode(targetNode);
                     }
 
-                    if (profile.GroupName != targetGroupName)
+                    if (!string.Equals(profile.GroupName, targetGroupName, StringComparison.Ordinal))
                     {
                         profile.GroupName = targetGroupName;
                         _config?.Save();
@@ -987,6 +999,20 @@ namespace RDP_Portal
             // Groups are managed by the tree view; no UI combo to update.
         }
 
+        /// <summary>
+        /// 取分组节点保存的内部键：真实分组为分组名，未分组固定为空字符串。
+        /// 显示文案不参与任何比较。
+        /// </summary>
+        private static string GroupNameOfNode(TreeNode? node)
+        {
+            return node?.Tag as string ?? "";
+        }
+
+        private static string GroupNameOfProfileNode(TreeNode node)
+        {
+            return GroupNameOfNode(node.Parent);
+        }
+
         private void PopulateTree(Profile? selectProfile = null)
         {
             treeViewProfiles.BeginUpdate();
@@ -994,27 +1020,27 @@ namespace RDP_Portal
 
             var config = _config ?? throw new InvalidOperationException("Config not loaded");
 
-            var groupSet = new HashSet<Group>();
+            // 未分组的内部键固定为空字符串，与真实分组名互不影响；显示文案由 GroupLayout 统一提供
+            var realGroupNames = (config.Groups ?? new List<Group>())
+                .Select(g => g.GroupName)
+                .Where(n => !String.IsNullOrWhiteSpace(n))
+                .ToList();
 
-            if (config.Groups != null)
+            var groups = GroupLayout.BuildGroupNodes(
+                realGroupNames,
+                config.Profiles.Select(p => (string?)p.GroupName));
+
+            foreach (var group in groups)
             {
-                foreach (var g in config.Groups.Where(x => !String.IsNullOrWhiteSpace(x.GroupName)))
+                var groupNode = new TreeNode(group.Value)
                 {
-                    groupSet.Add(g);
-                }
-            }
-
-            var groupNames = groupSet.OrderBy(x => x);
-
-            foreach (var group in groupNames)
-            {
-                var groupNode = new TreeNode(group.GroupName)
-                {
+                    Tag = group.Key,
                     ImageIndex = 0,
                     SelectedImageIndex = 0
                 };
 
-                var profilesInGroup = config.Profiles.Where(p => (string.IsNullOrWhiteSpace(p.GroupName) ? "Ungrouped" : p.GroupName) == group.GroupName);
+                var profilesInGroup = config.Profiles.Where(p =>
+                    string.Equals(GroupLayout.KeyOf(p.GroupName, realGroupNames), group.Key, StringComparison.OrdinalIgnoreCase));
                 foreach (var profile in profilesInGroup)
                 {
                     var node = new TreeNode(profile.Name)
