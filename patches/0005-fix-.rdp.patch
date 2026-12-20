@@ -1,0 +1,93 @@
+From 3f1924a86cfa6e738e57f388d3248dc99272de1f Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:07:10 +0800
+Subject: [PATCH 05/15] =?UTF-8?q?fix(=E4=BE=BF=E6=90=BA=E6=80=A7):=20.rdp?=
+ =?UTF-8?q?=20=E7=9B=AE=E5=BD=95=E5=9B=BA=E5=AE=9A=E5=88=B0=E7=A8=8B?=
+ =?UTF-8?q?=E5=BA=8F=E7=9B=AE=E5=BD=95=E5=B9=B6=E5=85=BC=E5=AE=B9=E6=97=A7?=
+ =?UTF-8?q?=E7=9B=B8=E5=AF=B9=E8=B7=AF=E5=BE=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+数据库用 BaseDirectory，而 rdp-files 是相对当前工作目录的路径；用快捷方式启动
+且起始位置不同时，.rdp 会散落到别处。rdpDir 改为基于程序目录，并新增
+ResolveRdpFilename：绝对路径原样使用，相对路径优先落在程序目录，旧文件仅存在于
+工作目录时继续沿用。
+---
+ src/Config.cs  | 31 ++++++++++++++++++++++++++++++-
+ src/Profile.cs |  9 +++++++--
+ 2 files changed, 37 insertions(+), 3 deletions(-)
+
+diff --git a/src/Config.cs b/src/Config.cs
+index 81b99d8..8a2a0fd 100644
+--- a/src/Config.cs
++++ b/src/Config.cs
+@@ -13,7 +13,36 @@ namespace RDP_Portal
+         private readonly DatabaseContext _db;
+         private readonly ProfileRepository _profileRepo;
+ 
+-        public static string rdpDir = "rdp-files";
++        public static readonly string rdpDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rdp-files");
++
++        /// <summary>
++        /// 解析 .rdp 文件路径：绝对路径原样返回；相对路径优先落在程序目录下。
++        /// 若旧版本遗留的文件只存在于当前工作目录，则继续使用它，避免重复生成。
++        /// </summary>
++        public static string ResolveRdpFilename(string filename)
++        {
++            if (string.IsNullOrWhiteSpace(filename))
++            {
++                return "";
++            }
++
++            if (Path.IsPathRooted(filename))
++            {
++                return filename;
++            }
++
++            var portable = Path.Combine(rdpDir, Path.GetFileName(filename));
++            if (!File.Exists(portable))
++            {
++                var legacy = Path.GetFullPath(filename);
++                if (!string.Equals(legacy, portable, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy))
++                {
++                    return legacy;
++                }
++            }
++
++            return portable;
++        }
+ 
+         private Config()
+         {
+diff --git a/src/Profile.cs b/src/Profile.cs
+index 397348a..b3b7e76 100644
+--- a/src/Profile.cs
++++ b/src/Profile.cs
+@@ -102,6 +102,10 @@ namespace RDP_Portal
+                     }
+                     Filename = Path.Combine(Config.rdpDir, name + ".rdp");
+                 }
++                else
++                {
++                    Filename = Config.ResolveRdpFilename(Filename);
++                }
+ 
+                 if (!File.Exists(Filename))
+                 {
+@@ -228,9 +232,10 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                if (File.Exists(Filename))
++                var path = Config.ResolveRdpFilename(Filename);
++                if (File.Exists(path))
+                 {
+-                    File.Delete(Filename);
++                    File.Delete(path);
+                 }
+             }
+             catch (Exception ex)
+-- 
+2.47.3
+

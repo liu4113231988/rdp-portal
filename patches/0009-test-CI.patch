@@ -1,0 +1,335 @@
+From 1644dfa587a2b3786a69b09ddfcc90a8c69c7cf4 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:08:02 +0800
+Subject: [PATCH 09/15] =?UTF-8?q?test:=20=E6=96=B0=E5=A2=9E=E7=BA=AF?=
+ =?UTF-8?q?=E9=80=BB=E8=BE=91=E5=8D=95=E5=85=83=E6=B5=8B=E8=AF=95=E5=B7=A5?=
+ =?UTF-8?q?=E7=A8=8B=E4=B8=8E=20CI=20=E6=B5=81=E6=B0=B4=E7=BA=BF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+主工程是 net10.0-windows，Linux/ubuntu CI 无法引用运行。新增 net10.0 测试工程，
+以链接源文件的方式直接测试生产代码（不复制），覆盖 .rdp 键合并、DES 往返、CSV
+转义与分组键/文案解耦；主工程排除 tests 目录。CI 在 ubuntu 跑单测、windows 跑
+WinForms 构建，补齐仓库此前没有 CI 的空缺。
+---
+ .github/workflows/ci.yml                     | 34 ++++++++
+ rdp-portal.csproj                            |  7 ++
+ tests/RdpPortal.Tests/GroupLayoutTests.cs    | 65 +++++++++++++++
+ tests/RdpPortal.Tests/RdpFileTests.cs        | 84 ++++++++++++++++++++
+ tests/RdpPortal.Tests/RdpPortal.Tests.csproj | 26 ++++++
+ tests/RdpPortal.Tests/StringUtilTests.cs     | 48 +++++++++++
+ 6 files changed, 264 insertions(+)
+ create mode 100644 .github/workflows/ci.yml
+ create mode 100644 tests/RdpPortal.Tests/GroupLayoutTests.cs
+ create mode 100644 tests/RdpPortal.Tests/RdpFileTests.cs
+ create mode 100644 tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+ create mode 100644 tests/RdpPortal.Tests/StringUtilTests.cs
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..86c8306
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,34 @@
++name: CI
++
++on:
++  push:
++    branches: [master, main]
++  pull_request:
++  workflow_dispatch:
++
++jobs:
++  unit-tests:
++    name: 单元测试 (Linux)
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-dotnet@v4
++        with:
++          dotnet-version: '10.0.x'
++
++      - name: 运行纯逻辑单元测试
++        run: dotnet test tests/RdpPortal.Tests/RdpPortal.Tests.csproj -c Release --nologo
++
++  windows-build:
++    name: WinForms 构建 (Windows)
++    runs-on: windows-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-dotnet@v4
++        with:
++          dotnet-version: '10.0.x'
++
++      - name: 构建 rdp-portal
++        run: dotnet build rdp-portal.csproj -c Release --nologo
+diff --git a/rdp-portal.csproj b/rdp-portal.csproj
+index 131dc1a..3eadeda 100644
+--- a/rdp-portal.csproj
++++ b/rdp-portal.csproj
+@@ -52,4 +52,11 @@
+     <None Include="FodyWeavers.xml" />
+   </ItemGroup>
+ 
++  <!-- tests 目录属于独立测试工程，不能进入 WinForms 应用的编译项 -->
++  <ItemGroup>
++    <Compile Remove="tests/**/*.cs" />
++    <None Remove="tests/**" />
++    <EmbeddedResource Remove="tests/**" />
++  </ItemGroup>
++
+ </Project>
+\ No newline at end of file
+diff --git a/tests/RdpPortal.Tests/GroupLayoutTests.cs b/tests/RdpPortal.Tests/GroupLayoutTests.cs
+new file mode 100644
+index 0000000..c591537
+--- /dev/null
++++ b/tests/RdpPortal.Tests/GroupLayoutTests.cs
+@@ -0,0 +1,65 @@
++using System.Collections.Generic;
++using System.Linq;
++using RDP_Portal;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class GroupLayoutTests
++    {
++        [Fact]
++        public void KeyOf_BlankName_IsUngroupedKey()
++        {
++            Assert.Equal(GroupLayout.UngroupedKey, GroupLayout.KeyOf(null, new[] { "Ops" }));
++            Assert.Equal(GroupLayout.UngroupedKey, GroupLayout.KeyOf("   ", new[] { "Ops" }));
++        }
++
++        [Fact]
++        public void KeyOf_MissingGroup_FallsBackToUngrouped()
++        {
++            Assert.Equal(GroupLayout.UngroupedKey, GroupLayout.KeyOf("Ghost", new[] { "Ops" }));
++        }
++
++        [Fact]
++        public void KeyOf_MatchesCaseInsensitively_AndReturnsStoredName()
++        {
++            Assert.Equal("Ops", GroupLayout.KeyOf("OPS", new[] { "Ops" }));
++        }
++
++        [Fact]
++        public void BuildGroupNodes_RealGroupNamedUngrouped_DoesNotSwallowUngroupedProfiles()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "未分组" }, new[] { "未分组", null });
++
++            Assert.Equal(2, nodes.Count);
++            Assert.Equal(new KeyValuePair<string, string>("未分组", "未分组"), nodes[0]);
++            Assert.Equal(new KeyValuePair<string, string>(GroupLayout.UngroupedKey, "未分组"), nodes[1]);
++        }
++
++        [Fact]
++        public void BuildGroupNodes_NoUngroupedNodeWhenEveryProfileHasRealGroup()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "Ops" }, new[] { "Ops" });
++
++            Assert.Single(nodes);
++            Assert.Equal("Ops", nodes[0].Key);
++        }
++
++        [Fact]
++        public void BuildGroupNodes_AddsUngroupedLast()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "Zulu", "Alpha" }, new[] { "Alpha", "" });
++
++            Assert.Equal(new[] { "Alpha", "Zulu", GroupLayout.UngroupedKey }, nodes.Select(n => n.Key).ToArray());
++            Assert.Equal(GroupLayout.UngroupedDisplayName, nodes.Last().Value);
++        }
++
++        [Fact]
++        public void BuildGroupNodes_DeduplicatesNamesIgnoringCaseAndSkipsBlanks()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "Ops", "ops", "  " }, new[] { "Ops" });
++
++            Assert.Single(nodes);
++        }
++    }
++}
+diff --git a/tests/RdpPortal.Tests/RdpFileTests.cs b/tests/RdpPortal.Tests/RdpFileTests.cs
+new file mode 100644
+index 0000000..2231e63
+--- /dev/null
++++ b/tests/RdpPortal.Tests/RdpFileTests.cs
+@@ -0,0 +1,84 @@
++using System;
++using RDP_Portal;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class RdpFileTests
++    {
++        private static readonly string[] RemovePrefixes =
++        {
++            "full address:",
++            "password",
++            "winposstr",
++            "desktopwidth:"
++        };
++
++        [Fact]
++        public void Merge_KeepsUnknownKeysAndAppendsGeneratedLines()
++        {
++            var existing = new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "full address:s:old-host",
++                "desktopwidth:i:800",
++                "audiomode:i:0"
++            };
++
++            var generated = new[] { "full address:s:new-host", "desktopwidth:i:1920" };
++
++            var result = RdpFile.Merge(existing, generated, RemovePrefixes);
++
++            Assert.Equal(new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "audiomode:i:0",
++                "full address:s:new-host",
++                "desktopwidth:i:1920"
++            }, result);
++        }
++
++        [Fact]
++        public void Merge_EmptyExisting_ReturnsGeneratedOnly()
++        {
++            var result = RdpFile.Merge(
++                Array.Empty<string>(),
++                new[] { "full address:s:host", "audiomode:i:0" },
++                RemovePrefixes);
++
++            Assert.Equal(new[] { "full address:s:host", "audiomode:i:0" }, result);
++        }
++
++        [Fact]
++        public void Merge_ReplacesEveryPasswordPrefixedLine()
++        {
++            var existing = new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "password 51:b:OLD1",
++                "password 51:b:OLD2",
++                "promptcredentialonce:i:0"
++            };
++
++            var result = RdpFile.Merge(existing, new[] { "password 51:b:NEW" }, RemovePrefixes);
++
++            Assert.Equal(new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "promptcredentialonce:i:0",
++                "password 51:b:NEW"
++            }, result);
++        }
++
++        [Fact]
++        public void Merge_WithoutPrefixes_KeepsAllExistingLines()
++        {
++            var result = RdpFile.Merge(
++                new[] { "a:i:1", "b:s:2" },
++                new[] { "c:i:3" },
++                Array.Empty<string>());
++
++            Assert.Equal(new[] { "a:i:1", "b:s:2", "c:i:3" }, result);
++        }
++    }
++}
+diff --git a/tests/RdpPortal.Tests/RdpPortal.Tests.csproj b/tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+new file mode 100644
+index 0000000..7a7130b
+--- /dev/null
++++ b/tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+@@ -0,0 +1,26 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <Nullable>enable</Nullable>
++    <LangVersion>12</LangVersion>
++    <IsPackable>false</IsPackable>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
++    <PackageReference Include="xunit" Version="2.9.3" />
++    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
++  </ItemGroup>
++
++  <!--
++    主工程是 net10.0-windows + WinForms，无法在 Linux/CI(ubuntu) 上引用运行。
++    这里直接链接纯逻辑源文件（不复制），保证测试的就是生产代码本身。
++  -->
++  <ItemGroup>
++    <Compile Include="../../src/StringUtil.cs" Link="src/StringUtil.cs" />
++    <Compile Include="../../src/RdpFile.cs" Link="src/RdpFile.cs" />
++    <Compile Include="../../src/GroupLayout.cs" Link="src/GroupLayout.cs" />
++  </ItemGroup>
++
++</Project>
+diff --git a/tests/RdpPortal.Tests/StringUtilTests.cs b/tests/RdpPortal.Tests/StringUtilTests.cs
+new file mode 100644
+index 0000000..9fc7fa2
+--- /dev/null
++++ b/tests/RdpPortal.Tests/StringUtilTests.cs
+@@ -0,0 +1,48 @@
++using System;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class StringUtilTests
++    {
++        [Theory]
++        [InlineData("p@ssw0rd")]
++        [InlineData("密码Password123")]
++        [InlineData("")]
++        public void EncryptThenDecrypt_RoundTrips(string plain)
++        {
++            var encrypted = plain.Encrypt();
++
++            Assert.Equal(plain, encrypted.Decrypt());
++        }
++
++        [Fact]
++        public void Encrypt_ProducesBase64DifferentFromPlainText()
++        {
++            const string plain = "p@ssw0rd";
++
++            var encrypted = plain.Encrypt();
++
++            Assert.NotEqual(plain, encrypted);
++            Assert.NotEmpty(Convert.FromBase64String(encrypted));
++        }
++
++        [Fact]
++        public void EscapeCsv_DoublesQuotes()
++        {
++            Assert.Equal("a\"\"b", StringUtil.EscapeCsv("a\"b"));
++        }
++
++        [Fact]
++        public void EscapeCsv_KeepsPlainFieldUnchanged()
++        {
++            Assert.Equal("plain", StringUtil.EscapeCsv("plain"));
++        }
++
++        [Fact]
++        public void EscapeCsv_NullBecomesEmptyString()
++        {
++            Assert.Equal("", StringUtil.EscapeCsv(null));
++        }
++    }
++}
+-- 
+2.47.3
+

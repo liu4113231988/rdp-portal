@@ -1,0 +1,42 @@
+From 9840b27a645866e8796fe6f8724b7e9f088d7047 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:09:36 +0800
+Subject: [PATCH 14/15] =?UTF-8?q?fix(=E4=BC=9A=E8=AF=9D=E5=8F=82=E6=95=B0)?=
+ =?UTF-8?q?:=20=E4=BF=9D=E7=95=99=E9=9D=9E=E9=A2=84=E8=AE=BE=E5=88=86?=
+ =?UTF-8?q?=E8=BE=A8=E7=8E=87=EF=BC=8C=E9=81=BF=E5=85=8D=E4=BF=9D=E5=AD=98?=
+ =?UTF-8?q?=E6=97=B6=E8=A2=AB=E9=9D=99=E9=BB=98=E6=94=B9=E5=86=99?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+加载设置时若分辨率不在下拉预设里，原先直接回落到 1280x720，随之保存会把导入
+或外部写入的分辨率覆盖掉。现在把未知分辨率插入下拉并选中，保存时原样保留。
+---
+ src/MainForm.cs | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index 8b2219e..8617102 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -893,10 +893,13 @@ namespace RDP_Portal
+             // Resolution
+             string resolution = $"{profile.DesktopWidth}x{profile.DesktopHeight}";
+             int resIndex = comboBoxResolution.Items.IndexOf(resolution);
+-            if (resIndex >= 0)
+-                comboBoxResolution.SelectedIndex = resIndex;
+-            else
+-                comboBoxResolution.SelectedIndex = 2; // Default 1280x720
++            if (resIndex < 0 && profile.DesktopWidth > 0 && profile.DesktopHeight > 0)
++            {
++                // 保留非预设分辨率（例如导入的 2560x1080），避免保存时被静默改写成默认值
++                comboBoxResolution.Items.Add(resolution);
++                resIndex = comboBoxResolution.Items.IndexOf(resolution);
++            }
++            comboBoxResolution.SelectedIndex = resIndex >= 0 ? resIndex : 2;
+ 
+             // Screen mode: 0=Windowed, 1=Full Screen, 2=All Monitors
+             if (profile.ScreenMode == 2 && profile.UseMultiMon == 1)
+-- 
+2.47.3
+

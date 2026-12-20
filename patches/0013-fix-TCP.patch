@@ -1,0 +1,102 @@
+From 4cb802ec4efa59f02ec9377c13334460bc4a79a9 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:09:27 +0800
+Subject: [PATCH 13/15] =?UTF-8?q?fix(=E8=BF=9E=E6=8E=A5):=20=E5=8F=AF?=
+ =?UTF-8?q?=E8=BE=BE=E6=80=A7=E6=A3=80=E6=B5=8B=E6=94=B9=E4=B8=BA=E5=BC=82?=
+ =?UTF-8?q?=E6=AD=A5=20TCP=20=E4=BC=98=E5=85=88=E6=8E=A2=E6=B5=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+原检测在 UI 线程同步 ping 最长阻塞 2 秒，且 ICMP 常被防火墙拦截，导致每次连接
+都弹主机不可达确认。现在优先探测 TCP（默认 3389，支持 host:端口），失败再退回
+ping，整体异步执行，并在探测期间禁用连接按钮避免重复触发。
+---
+ src/MainForm.cs | 53 +++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 49 insertions(+), 4 deletions(-)
+
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index f414b21..8b2219e 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -585,7 +585,7 @@ namespace RDP_Portal
+         }
+ 
+ 
+-        private void buttonConnect_Click(object sender, EventArgs e)
++        private async void buttonConnect_Click(object sender, EventArgs e)
+         {
+             var profile = GetSelectedProfile();
+ 
+@@ -596,7 +596,18 @@ namespace RDP_Portal
+                 return;
+             }
+ 
+-            if (!PingHost(profile.Computer))
++            bool reachable;
++            buttonConnect.Enabled = false;
++            try
++            {
++                reachable = await IsHostReachableAsync(profile.Computer);
++            }
++            finally
++            {
++                buttonConnect.Enabled = !EditMode;
++            }
++
++            if (!reachable)
+             {
+                 var result = MessageBox.Show(
+                     $"主机 '{profile.Computer}' 无法访问（ping 失败），是否仍然连接？",
+@@ -644,12 +655,46 @@ namespace RDP_Portal
+             }
+         }
+ 
+-        private bool PingHost(string host)
++        /// <summary>
++        /// 连接前探测主机是否可达：优先 TCP 3389（更接近真实可用性，ICMP 常被防火墙拦截），
++        /// 失败再退回 ping。整体异步执行，避免冻结 UI。
++        /// </summary>
++        private static async Task<bool> IsHostReachableAsync(string computer, int timeoutMs = 1500)
+         {
++            var host = computer;
++            var port = 3389;
++
++            var separator = computer.LastIndexOf(':');
++            if (separator > 0 && separator < computer.Length - 1
++                && int.TryParse(computer.Substring(separator + 1), out var parsedPort))
++            {
++                host = computer.Substring(0, separator);
++                port = parsedPort;
++            }
++
++            var tcpOk = await Task.Run(() =>
++            {
++                try
++                {
++                    using var client = new System.Net.Sockets.TcpClient();
++                    var connect = client.ConnectAsync(host, port);
++                    return connect.Wait(timeoutMs) && client.Connected;
++                }
++                catch
++                {
++                    return false;
++                }
++            });
++
++            if (tcpOk)
++            {
++                return true;
++            }
++
+             try
+             {
+                 using var ping = new System.Net.NetworkInformation.Ping();
+-                var reply = ping.Send(host, 2000);
++                var reply = await ping.SendPingAsync(host, timeoutMs);
+                 return reply.Status == System.Net.NetworkInformation.IPStatus.Success;
+             }
+             catch
+-- 
+2.47.3
+

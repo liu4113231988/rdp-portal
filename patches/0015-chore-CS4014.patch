@@ -1,0 +1,33 @@
+From 1b167a5e3d75a03e11adbbc6432732817c5eafe2 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:10:29 +0800
+Subject: [PATCH 15/15] =?UTF-8?q?chore(=E7=BC=96=E8=AF=91):=20=E6=98=BE?=
+ =?UTF-8?q?=E5=BC=8F=E5=BF=BD=E7=95=A5=E5=90=8E=E5=8F=B0=E7=AD=89=E5=BE=85?=
+ =?UTF-8?q?=E4=BB=BB=E5=8A=A1=E7=9A=84=E8=BF=94=E5=9B=9E=E5=80=BC=EF=BC=8C?=
+ =?UTF-8?q?=E6=B6=88=E9=99=A4=20CS4014?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+buttonConnect 改为 async void 后，原 Task.Run 未 await 触发 CS4014；这里明确丢弃
+该任务，不改变原有行为：mstsc 退出后按 KeepOpening 决定是否关闭窗口。
+---
+ src/MainForm.cs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index 8617102..2825ec5 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -634,7 +634,7 @@ namespace RDP_Portal
+             {
+                 Logger.Info($"Connecting to {profile.Computer} with profile {profile.Name}");
+                 var exeProcess = Process.Start(startInfo) ?? throw new InvalidOperationException();
+-                Task.Run(() =>
++                _ = Task.Run(() =>
+                 {
+                     try
+                     {
+-- 
+2.47.3
+

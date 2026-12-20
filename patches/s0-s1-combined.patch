@@ -1,0 +1,1739 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..86c8306
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,34 @@
++name: CI
++
++on:
++  push:
++    branches: [master, main]
++  pull_request:
++  workflow_dispatch:
++
++jobs:
++  unit-tests:
++    name: 单元测试 (Linux)
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-dotnet@v4
++        with:
++          dotnet-version: '10.0.x'
++
++      - name: 运行纯逻辑单元测试
++        run: dotnet test tests/RdpPortal.Tests/RdpPortal.Tests.csproj -c Release --nologo
++
++  windows-build:
++    name: WinForms 构建 (Windows)
++    runs-on: windows-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-dotnet@v4
++        with:
++          dotnet-version: '10.0.x'
++
++      - name: 构建 rdp-portal
++        run: dotnet build rdp-portal.csproj -c Release --nologo
+diff --git a/Program.cs b/Program.cs
+index 166eef7..b5d77fb 100644
+--- a/Program.cs
++++ b/Program.cs
+@@ -1,4 +1,4 @@
+-﻿using System;
++using System;
+ using System.Collections.Generic;
+ using System.Linq;
+ using System.Threading.Tasks;
+@@ -11,9 +11,31 @@ namespace RDP_Portal {
+         /// </summary>
+         [STAThread]
+         static void Main() {
++            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+             Application.EnableVisualStyles();
+             Application.SetCompatibleTextRenderingDefault(false);
++
++            // 统一兜底未处理异常，避免静默崩溃或带着半初始化状态继续运行
++            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
++            Application.ThreadException += (sender, e) => ReportUnhandled("UI", e.Exception);
++            AppDomain.CurrentDomain.UnhandledException += (sender, e) => ReportUnhandled("AppDomain", e.ExceptionObject as Exception);
++            TaskScheduler.UnobservedTaskException += (sender, e) => {
++                ReportUnhandled("Task", e.Exception);
++                e.SetObserved();
++            };
++
+             Application.Run(new MainForm());
+         }
++
++        private static void ReportUnhandled(string source, Exception? ex) {
++            Logger.Error($"Unhandled exception ({source})", ex);
++
++            MessageBox.Show(
++                "发生未处理的错误，详细信息已写入 rdp-portal.log。" + Environment.NewLine + Environment.NewLine +
++                (ex?.Message ?? "未知错误"),
++                "RDP Portal",
++                MessageBoxButtons.OK,
++                MessageBoxIcon.Error);
++        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app.manifest b/app.manifest
+index b793fe4..7bdd95a 100644
+--- a/app.manifest
++++ b/app.manifest
+@@ -2,8 +2,6 @@
+ <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+     <asmv3:application>
+         <asmv3:windowsSettings>
+-            <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
+-            <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+         </asmv3:windowsSettings>
+     </asmv3:application>
+     <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+diff --git a/docs/optimization-backlog.md b/docs/optimization-backlog.md
+new file mode 100644
+index 0000000..4094971
+--- /dev/null
++++ b/docs/optimization-backlog.md
+@@ -0,0 +1,39 @@
++# rdp-portal 优化清单（S0/S1 摘要）
++
++> 说明：完整版清单在上游分支被重置时丢失，这里保留当前实施范围的条目与结论，
++> 作为 S0/S1 提交的对照依据。逐项细节以对应提交说明为准。
++
++## 已定交互约束
++
++- 新建 / 编辑 / 删除只通过树上的右键菜单，**不引入菜单栏、按钮条或工具栏**（U2 因此不做）。
++- 未分组节点显示为「未分组」，内部键固定为空字符串，允许用户真实创建同名分组。
++
++## S0 质量基线（已完成）
++
++| 项 | 内容 |
++| --- | --- |
++| D1 | 补回 New/Edit/Delete 可见入口 → 按已定交互改由右键菜单承担，不新增 UI |
++| D2 | `EditMode` setter 未回写字段，导致 Ctrl+S / Delete 判断失效 |
++| D3 | 未分组、分组已删除的条目在树中不可见 |
++| D4 | `.rdp` 目录相对 CWD，破坏便携性 |
++| D5 | 共享 SQLite 连接被 `using` 释放、SQLCipher 密钥只在构造时下发 |
++| D7 | 删除后用 stale 选中项仍可发起连接 |
++| D10 | 缺少全局未处理异常兜底，构造函数失败后继续半初始化运行 |
++| F17 | 抽出 `.rdp` 合并 / CSV 转义纯逻辑，补最小单测与 CI |
++
++## S1 主流程可用性（本轮）
++
++| 项 | 内容 |
++| --- | --- |
++| D8 | 同名条目共用同一个 `.rdp` 文件；改名后旧文件残留 |
++| D9 | 保存无校验、无脏标记、切换/关窗静默丢弃修改 |
++| U1 | 条目列表无搜索，条目一多只能肉眼找 |
++| U3 | 列表为空时没有引导 |
++| U4 | 保存/取消用 `Visible` 切换导致按钮区跳动；回车无默认行为 |
++| U7 | 名称输入框无标签/占位提示 |
++| U8 | 高 DPI：manifest 与代码未对齐、TableLayout 固定行高 |
++| F1 | 连接前 ping 同步阻塞 UI，ICMP 被拦时误报 |
++| F14 | 非预设分辨率会被静默改写为 1280×720 |
++
++验证边界：Linux 只能做编译与纯逻辑单测，UI 渲染、DPI、右键菜单、拖拽、DPAPI、
++SQLCipher、`mstsc.exe` 行为均需在 Windows 上复核。
+diff --git a/rdp-portal.csproj b/rdp-portal.csproj
+index 131dc1a..3eadeda 100644
+--- a/rdp-portal.csproj
++++ b/rdp-portal.csproj
+@@ -52,4 +52,11 @@
+     <None Include="FodyWeavers.xml" />
+   </ItemGroup>
+ 
++  <!-- tests 目录属于独立测试工程，不能进入 WinForms 应用的编译项 -->
++  <ItemGroup>
++    <Compile Remove="tests/**/*.cs" />
++    <None Remove="tests/**" />
++    <EmbeddedResource Remove="tests/**" />
++  </ItemGroup>
++
+ </Project>
+\ No newline at end of file
+diff --git a/src/Config.cs b/src/Config.cs
+index 81b99d8..8a2a0fd 100644
+--- a/src/Config.cs
++++ b/src/Config.cs
+@@ -13,7 +13,36 @@ namespace RDP_Portal
+         private readonly DatabaseContext _db;
+         private readonly ProfileRepository _profileRepo;
+ 
+-        public static string rdpDir = "rdp-files";
++        public static readonly string rdpDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rdp-files");
++
++        /// <summary>
++        /// 解析 .rdp 文件路径：绝对路径原样返回；相对路径优先落在程序目录下。
++        /// 若旧版本遗留的文件只存在于当前工作目录，则继续使用它，避免重复生成。
++        /// </summary>
++        public static string ResolveRdpFilename(string filename)
++        {
++            if (string.IsNullOrWhiteSpace(filename))
++            {
++                return "";
++            }
++
++            if (Path.IsPathRooted(filename))
++            {
++                return filename;
++            }
++
++            var portable = Path.Combine(rdpDir, Path.GetFileName(filename));
++            if (!File.Exists(portable))
++            {
++                var legacy = Path.GetFullPath(filename);
++                if (!string.Equals(legacy, portable, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy))
++                {
++                    return legacy;
++                }
++            }
++
++            return portable;
++        }
+ 
+         private Config()
+         {
+diff --git a/src/DatabaseContext.cs b/src/DatabaseContext.cs
+index f597c5c..d2d12c5 100644
+--- a/src/DatabaseContext.cs
++++ b/src/DatabaseContext.cs
+@@ -1,5 +1,4 @@
+ using System;
+-using System.Collections.Generic;
+ using System.IO;
+ using Microsoft.Data.Sqlite;
+ 
+@@ -9,8 +8,6 @@ namespace RDP_Portal
+     {
+         private static readonly string DbFileName = "rdp-portal.db";
+         private static readonly string EncryptionKey = "RDP-Portal-2026-Secure!@#";
+-        private readonly SqliteConnection _connection;
+-        private bool _disposed;
+ 
+         public static string DatabasePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, DbFileName);
+ 
+@@ -18,9 +15,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                var dbExists = File.Exists(DatabasePath);
+-
+-                if (!dbExists)
++                if (!File.Exists(DatabasePath))
+                 {
+                     Logger.Info("Database file not found, creating new database");
+ 
+@@ -32,17 +27,9 @@ namespace RDP_Portal
+                     File.WriteAllBytes(DatabasePath, Array.Empty<byte>());
+                 }
+ 
+-                var connectionString = new SqliteConnectionStringBuilder
+-                {
+-                    DataSource = DatabasePath,
+-                    Mode = SqliteOpenMode.ReadWriteCreate
+-                }.ToString();
+-
+-                _connection = new SqliteConnection(connectionString);
+-                _connection.Open();
+-
+-                SetEncryptionKey();
+-                CreateTables();
++                using var connection = CreateConnection();
++                connection.Open();
++                CreateTables(connection);
+ 
+                 Logger.Info("Database initialized successfully");
+             }
+@@ -53,26 +40,27 @@ namespace RDP_Portal
+             }
+         }
+ 
+-        private void SetEncryptionKey()
++        /// <summary>
++        /// 为单次操作创建新连接。SQLCipher 的密钥通过连接字符串下发，
++        /// 每次 Open 都会重新执行，避免连接被释放或复用后丢失密钥。
++        /// </summary>
++        public SqliteConnection CreateConnection()
+         {
+-            try
++            var connectionString = new SqliteConnectionStringBuilder
+             {
+-                using var command = _connection.CreateCommand();
+-                command.CommandText = $"PRAGMA key = '{EncryptionKey}';";
+-                command.ExecuteNonQuery();
+-            }
+-            catch (Exception ex)
+-            {
+-                Logger.Error("Failed to set encryption key", ex);
+-                throw;
+-            }
++                DataSource = DatabasePath,
++                Mode = SqliteOpenMode.ReadWriteCreate,
++                Password = EncryptionKey
++            }.ToString();
++
++            return new SqliteConnection(connectionString);
+         }
+ 
+-        private void CreateTables()
++        private static void CreateTables(SqliteConnection connection)
+         {
+             try
+             {
+-                using var command = _connection.CreateCommand();
++                using var command = connection.CreateCommand();
+                 command.CommandText = @"
+                     CREATE TABLE IF NOT EXISTS Profiles (
+                         Id INTEGER PRIMARY KEY AUTOINCREMENT,
+@@ -128,26 +116,10 @@ namespace RDP_Portal
+             }
+         }
+ 
+-        public SqliteConnection GetConnection()
+-        {
+-            return _connection;
+-        }
+-
+         public void Dispose()
+         {
+-            if (!_disposed)
+-            {
+-                try
+-                {
+-                    _connection?.Close();
+-                    _connection?.Dispose();
+-                    _disposed = true;
+-                }
+-                catch (Exception ex)
+-                {
+-                    Logger.Error("Error disposing database connection", ex);
+-                }
+-            }
++            // 连接已改为按操作创建，此类不再持有需要释放的资源；
++            // 保留 IDisposable 以兼容现有调用方。
+         }
+     }
+ }
+diff --git a/src/GroupLayout.cs b/src/GroupLayout.cs
+new file mode 100644
+index 0000000..09013be
+--- /dev/null
++++ b/src/GroupLayout.cs
+@@ -0,0 +1,79 @@
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace RDP_Portal
++{
++    /// <summary>
++    /// 树视图分组的纯逻辑：内部键与显示文案分离。
++    /// 未分组节点用空字符串作为内部键、以「未分组」展示，因此用户真实创建一个
++    /// 同名的「未分组」分组时，两者不会互相覆盖或合并。
++    /// </summary>
++    public static class GroupLayout
++    {
++        /// <summary>未分组节点的内部键。真实分组名不可能为空，故不会冲突。</summary>
++        public const string UngroupedKey = "";
++
++        /// <summary>未分组节点的显示文案，仅用于界面，不写回数据。</summary>
++        public const string UngroupedDisplayName = "未分组";
++
++        /// <summary>
++        /// 取条目的分组内部键；分组名为空或分组已不存在时归入未分组。
++        /// 返回的分组名与 realGroupNames 中的书写保持一致，便于作为节点键比较。
++        /// </summary>
++        public static string KeyOf(string? groupName, IEnumerable<string> realGroupNames)
++        {
++            if (string.IsNullOrWhiteSpace(groupName))
++            {
++                return UngroupedKey;
++            }
++
++            foreach (var name in realGroupNames)
++            {
++                if (string.Equals(name, groupName, StringComparison.OrdinalIgnoreCase))
++                {
++                    return name;
++                }
++            }
++
++            return UngroupedKey;
++        }
++
++        /// <summary>
++        /// 生成分组节点的内部键与显示文案：真实分组按显示名排序，未分组固定最后，
++        /// 且仅当存在归属它的条目时才出现（避免空树里凭空多一个节点）。
++        /// </summary>
++        public static List<KeyValuePair<string, string>> BuildGroupNodes(
++            IEnumerable<string> realGroupNames,
++            IEnumerable<string?> profileGroupNames)
++        {
++            var names = new List<string>();
++
++            foreach (var name in realGroupNames)
++            {
++                if (string.IsNullOrWhiteSpace(name))
++                {
++                    continue;
++                }
++
++                if (!names.Any(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase)))
++                {
++                    names.Add(name);
++                }
++            }
++
++            names.Sort(StringComparer.OrdinalIgnoreCase);
++
++            var nodes = names
++                .Select(n => new KeyValuePair<string, string>(n, n))
++                .ToList();
++
++            if (profileGroupNames.Any(g => KeyOf(g, names) == UngroupedKey))
++            {
++                nodes.Add(new KeyValuePair<string, string>(UngroupedKey, UngroupedDisplayName));
++            }
++
++            return nodes;
++        }
++    }
++}
+diff --git a/src/MainForm.Designer.cs b/src/MainForm.Designer.cs
+index b0725c6..e9d69aa 100644
+--- a/src/MainForm.Designer.cs
++++ b/src/MainForm.Designer.cs
+@@ -15,6 +15,8 @@ namespace RDP_Portal {
+         {
+             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
+             pictureBox1 = new System.Windows.Forms.PictureBox();
++            textBoxSearch = new System.Windows.Forms.TextBox();
++            labelEmptyState = new System.Windows.Forms.Label();
+             treeViewProfiles = new System.Windows.Forms.TreeView();
+             textBoxName = new System.Windows.Forms.TextBox();
+             panelSettings = new System.Windows.Forms.Panel();
+@@ -80,11 +82,11 @@ namespace RDP_Portal {
+             treeViewProfiles.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left;
+             treeViewProfiles.ImageIndex = 0;
+             treeViewProfiles.ImageList = imageListTreeView;
+-            treeViewProfiles.Location = new System.Drawing.Point(12, 113);
++            treeViewProfiles.Location = new System.Drawing.Point(12, 145);
+             treeViewProfiles.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+             treeViewProfiles.Name = "treeViewProfiles";
+             treeViewProfiles.SelectedImageIndex = 0;
+-            treeViewProfiles.Size = new System.Drawing.Size(180, 475);
++            treeViewProfiles.Size = new System.Drawing.Size(180, 443);
+             treeViewProfiles.TabIndex = 1;
+             treeViewProfiles.AfterSelect += treeViewProfiles_AfterSelect;
+             treeViewProfiles.NodeMouseDoubleClick += treeViewProfiles_NodeMouseDoubleClick;
+@@ -100,9 +102,31 @@ namespace RDP_Portal {
+             textBoxName.Location = new System.Drawing.Point(200, 113);
+             textBoxName.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+             textBoxName.Name = "textBoxName";
++            textBoxName.PlaceholderText = "名称（必填）";
+             textBoxName.Size = new System.Drawing.Size(416, 23);
+             textBoxName.TabIndex = 2;
+             // 
++            // textBoxSearch
++            // 
++            textBoxSearch.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left;
++            textBoxSearch.Location = new System.Drawing.Point(12, 113);
++            textBoxSearch.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
++            textBoxSearch.Name = "textBoxSearch";
++            textBoxSearch.PlaceholderText = "搜索名称或主机";
++            textBoxSearch.Size = new System.Drawing.Size(180, 23);
++            textBoxSearch.TabIndex = 1;
++            // 
++            // labelEmptyState
++            // 
++            labelEmptyState.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
++            labelEmptyState.ForeColor = System.Drawing.SystemColors.GrayText;
++            labelEmptyState.Location = new System.Drawing.Point(200, 150);
++            labelEmptyState.Name = "labelEmptyState";
++            labelEmptyState.Size = new System.Drawing.Size(416, 160);
++            labelEmptyState.TabIndex = 0;
++            labelEmptyState.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
++            labelEmptyState.Visible = false;
++            // 
+             // panelSettings
+             // 
+             panelSettings.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+@@ -147,15 +171,15 @@ namespace RDP_Portal {
+             tableLayoutPanelSettings.Margin = new System.Windows.Forms.Padding(0);
+             tableLayoutPanelSettings.Name = "tableLayoutPanelSettings";
+             tableLayoutPanelSettings.RowCount = 9;
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 45F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
+             tableLayoutPanelSettings.Size = new System.Drawing.Size(416, 335);
+             tableLayoutPanelSettings.TabIndex = 0;
+             // 
+@@ -527,6 +551,8 @@ namespace RDP_Portal {
+             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+             BackColor = System.Drawing.SystemColors.Control;
+             ClientSize = new System.Drawing.Size(628, 658);
++            Controls.Add(labelEmptyState);
++            Controls.Add(textBoxSearch);
+             Controls.Add(panelSettings);
+             Controls.Add(textBoxName);
+             Controls.Add(treeViewProfiles);
+@@ -551,6 +577,8 @@ namespace RDP_Portal {
+         }
+ 
+         private System.Windows.Forms.PictureBox pictureBox1;
++        private System.Windows.Forms.TextBox textBoxSearch;
++        private System.Windows.Forms.Label labelEmptyState;
+         private System.Windows.Forms.TreeView treeViewProfiles;
+         private System.Windows.Forms.TextBox textBoxName;
+         private System.Windows.Forms.Panel panelSettings;
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index d88d0b9..2825ec5 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -20,6 +20,12 @@ namespace RDP_Portal
+         private bool _editMode = false;
+         private Profile? selectedProfile = null;
+ 
++        /// <summary>进入编辑态时的表单快照，用于判断是否有未保存修改。</summary>
++        private string _formSnapshot = "";
++
++        /// <summary>树重建/程序化切换选中时临时屏蔽"未保存"提示。</summary>
++        private bool _suppressLeavePrompt = false;
++
+         public MainForm()
+         {
+             try
+@@ -30,8 +36,9 @@ namespace RDP_Portal
+             }
+             catch (Exception ex)
+             {
++                // 不吞异常：带着未初始化的状态继续运行只会让后续操作更难定位
+                 Logger.Error("Failed to initialize MainForm", ex);
+-                MessageBox.Show("LOAD ERROR!");
++                throw;
+             }
+         }
+ 
+@@ -136,8 +143,17 @@ namespace RDP_Portal
+ 
+             PopulateTree();
+ 
+-            checkBoxKeepOpening.Checked = _config.KeepOpening;
++            // 切换选中项前先确认未保存的修改，避免静默丢弃
++            treeViewProfiles.BeforeSelect += (s, ev) =>
++            {
++                if (!_suppressLeavePrompt && ev.Node != treeViewProfiles.SelectedNode && !ConfirmLeaveDirty())
++                {
++                    ev.Cancel = true;
++                }
++            };
++            textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
+ 
++            checkBoxKeepOpening.Checked = _config.KeepOpening;
+             // Restore window position and size
+             if (_config.WindowLeft >= 0 && _config.WindowTop >= 0)
+             {
+@@ -216,7 +232,7 @@ namespace RDP_Portal
+                     var groupName = "";
+                     if (treeViewProfiles.SelectedNode != null && !(treeViewProfiles.SelectedNode.Tag is Profile))
+                     {
+-                        groupName = treeViewProfiles.SelectedNode.Text;
++                        groupName = GroupNameOfNode(treeViewProfiles.SelectedNode);
+                     }
+                     var p = new Profile() { JustAdded = true, GroupName = groupName };
+                     _config.Profiles.Add(p);
+@@ -243,11 +259,16 @@ namespace RDP_Portal
+                 }
+                 else
+                 {
+-                    var oldName = treeViewProfiles.SelectedNode.Text;
++                    var oldName = GroupNameOfNode(treeViewProfiles.SelectedNode);
++                    if (oldName == "")
++                    {
++                        // 未分组是聚合视图，不是真实分组，不参与重命名
++                        return;
++                    }
+                     var newName = Prompt.ShowDialog("Rename group:", "Rename Group", oldName);
+                     if (!String.IsNullOrWhiteSpace(newName) && !string.Equals(newName, oldName, StringComparison.OrdinalIgnoreCase))
+                     {
+-                        var group = _config.Groups.Where(t => t.GroupName == oldName).FirstOrDefault();
++                        var group = _config.Groups.Where(t => string.Equals(t.GroupName, oldName, StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
+                         if (group != null)
+                         {
+                             group.GroupName = newName;
+@@ -255,7 +276,7 @@ namespace RDP_Portal
+ 
+                         foreach (var p in _config.Profiles)
+                         {
+-                            if (!String.IsNullOrWhiteSpace(p.GroupName) && p.GroupName == oldName)
++                            if (!String.IsNullOrWhiteSpace(p.GroupName) && string.Equals(p.GroupName, oldName, StringComparison.OrdinalIgnoreCase))
+                             {
+                                 p.GroupName = newName;
+                         _config!.Save();
+@@ -280,16 +301,25 @@ namespace RDP_Portal
+                     {
+                         p.Delete();
+                         _config.DeleteProfile(p);
+-                        PopulateTree();
++
++                        selectedProfile = null;
++                        PopulateTree(selectProfile: _config!.Profiles.FirstOrDefault());
+                     }
+                 }
+                 else
+                 {
+-                    var grp = treeViewProfiles.SelectedNode.Text;
++                    var grp = GroupNameOfNode(treeViewProfiles.SelectedNode);
++                    if (grp == "")
++                    {
++                        // 未分组是聚合视图，删除它等于批量删除散落条目，必须挡掉
++                        MessageBox.Show("「未分组」不是真实分组，无法删除。", "Delete Group", MessageBoxButtons.OK, MessageBoxIcon.Information);
++                        return;
++                    }
++
+                     var ok = MessageBox.Show("Delete group '" + grp + "' and all its profiles?", "Delete Group", MessageBoxButtons.YesNo);
+                     if (ok == DialogResult.Yes)
+                     {
+-                        var items = _config.Profiles.Where(x => (x.GroupName ?? "") == grp).ToList();
++                        var items = _config.Profiles.Where(x => string.Equals(x.GroupName ?? "", grp, StringComparison.OrdinalIgnoreCase)).ToList();
+                         foreach (var ip in items)
+                         {
+                             ip.Delete();
+@@ -306,7 +336,8 @@ namespace RDP_Portal
+                             }
+                         }
+ 
+-                        PopulateTree();
++                        selectedProfile = null;
++                        PopulateTree(selectProfile: _config!.Profiles.FirstOrDefault());
+                     }
+                 }
+             });
+@@ -459,12 +490,23 @@ namespace RDP_Portal
+             get => _editMode;
+             set
+             {
+-                buttonSave.Visible = value;
+-                buttonCancel.Visible = value;
++                _editMode = value;
++
++                // 保存/取消常驻，只切换可用性，避免进入编辑态时按钮区出现/消失造成跳动
++                buttonSave.Enabled = value;
++                buttonCancel.Enabled = value;
+                 buttonOptions.Enabled = !value;
+ 
+                 buttonConnect.Enabled = !value;
+ 
++                // 编辑态下回车不应直接发起连接，避免改了一半就连上去
++                AcceptButton = value ? null : buttonConnect;
++
++                if (value)
++                {
++                    _formSnapshot = CaptureFormState();
++                }
++
+                 textBoxName.Enabled = value;
+                 textBoxComputer.Enabled = value;
+                 textBoxUsername.Enabled = value;
+@@ -486,6 +528,11 @@ namespace RDP_Portal
+ 
+         private void AddNewProfile()
+         {
++            if (!ConfirmLeaveDirty())
++            {
++                return;
++            }
++
+             var profile = new Profile();
+             profile.JustAdded = true;
+ 
+@@ -495,11 +542,11 @@ namespace RDP_Portal
+                 var sel = treeViewProfiles.SelectedNode;
+                 if (sel.Tag is Profile)
+                 {
+-                    groupName = sel.Parent?.Text ?? "";
++                    groupName = GroupNameOfProfileNode(sel);
+                 }
+                 else
+                 {
+-                    groupName = sel.Text;
++                    groupName = GroupNameOfNode(sel);
+                 }
+             }
+ 
+@@ -538,7 +585,7 @@ namespace RDP_Portal
+         }
+ 
+ 
+-        private void buttonConnect_Click(object sender, EventArgs e)
++        private async void buttonConnect_Click(object sender, EventArgs e)
+         {
+             var profile = GetSelectedProfile();
+ 
+@@ -549,7 +596,18 @@ namespace RDP_Portal
+                 return;
+             }
+ 
+-            if (!PingHost(profile.Computer))
++            bool reachable;
++            buttonConnect.Enabled = false;
++            try
++            {
++                reachable = await IsHostReachableAsync(profile.Computer);
++            }
++            finally
++            {
++                buttonConnect.Enabled = !EditMode;
++            }
++
++            if (!reachable)
+             {
+                 var result = MessageBox.Show(
+                     $"主机 '{profile.Computer}' 无法访问（ping 失败），是否仍然连接？",
+@@ -576,7 +634,7 @@ namespace RDP_Portal
+             {
+                 Logger.Info($"Connecting to {profile.Computer} with profile {profile.Name}");
+                 var exeProcess = Process.Start(startInfo) ?? throw new InvalidOperationException();
+-                Task.Run(() =>
++                _ = Task.Run(() =>
+                 {
+                     try
+                     {
+@@ -597,12 +655,46 @@ namespace RDP_Portal
+             }
+         }
+ 
+-        private bool PingHost(string host)
++        /// <summary>
++        /// 连接前探测主机是否可达：优先 TCP 3389（更接近真实可用性，ICMP 常被防火墙拦截），
++        /// 失败再退回 ping。整体异步执行，避免冻结 UI。
++        /// </summary>
++        private static async Task<bool> IsHostReachableAsync(string computer, int timeoutMs = 1500)
+         {
++            var host = computer;
++            var port = 3389;
++
++            var separator = computer.LastIndexOf(':');
++            if (separator > 0 && separator < computer.Length - 1
++                && int.TryParse(computer.Substring(separator + 1), out var parsedPort))
++            {
++                host = computer.Substring(0, separator);
++                port = parsedPort;
++            }
++
++            var tcpOk = await Task.Run(() =>
++            {
++                try
++                {
++                    using var client = new System.Net.Sockets.TcpClient();
++                    var connect = client.ConnectAsync(host, port);
++                    return connect.Wait(timeoutMs) && client.Connected;
++                }
++                catch
++                {
++                    return false;
++                }
++            });
++
++            if (tcpOk)
++            {
++                return true;
++            }
++
+             try
+             {
+                 using var ping = new System.Net.NetworkInformation.Ping();
+-                var reply = ping.Send(host, 2000);
++                var reply = await ping.SendPingAsync(host, timeoutMs);
+                 return reply.Status == System.Net.NetworkInformation.IPStatus.Success;
+             }
+             catch
+@@ -665,6 +757,135 @@ namespace RDP_Portal
+ 
+             // Load advanced settings
+             LoadAdvancedSettings(profile);
++
++            _formSnapshot = CaptureFormState();
++        }
++
++        /// <summary>把编辑区所有可编辑字段拼成快照，用于判断是否有未保存修改。</summary>
++        private string CaptureFormState()
++        {
++            var sb = new StringBuilder();
++            sb.Append(textBoxName.Text).Append('\u001f')
++              .Append(textBoxComputer.Text).Append('\u001f')
++              .Append(textBoxUsername.Text).Append('\u001f')
++              .Append(textBoxPassword.Text).Append('\u001f')
++              .Append(textBoxDomain.Text).Append('\u001f')
++              .Append(comboBoxResolution.Text).Append('\u001f')
++              .Append(comboBoxScreenMode.SelectedIndex).Append('\u001f')
++              .Append(comboBoxColorDepth.SelectedIndex).Append('\u001f')
++              .Append(comboBoxAudioMode.SelectedIndex).Append('\u001f')
++              .Append(checkBoxRedirectPrinters.Checked).Append('\u001f')
++              .Append(checkBoxRedirectClipboard.Checked).Append('\u001f')
++              .Append(checkBoxRedirectDrives.Checked).Append('\u001f')
++              .Append(checkBoxRedirectPorts.Checked).Append('\u001f')
++              .Append(checkBoxRedirectSmartCards.Checked).Append('\u001f')
++              .Append(checkBoxPromptCredentials.Checked);
++            return sb.ToString();
++        }
++
++        private bool HasUnsavedChanges()
++        {
++            return EditMode && CaptureFormState() != _formSnapshot;
++        }
++
++        /// <summary>离开当前编辑项前的确认；返回 false 表示用户取消，调用方应阻止本次离开。</summary>
++        private bool ConfirmLeaveDirty()
++        {
++            if (_suppressLeavePrompt || !HasUnsavedChanges())
++            {
++                return true;
++            }
++
++            var result = MessageBox.Show(
++                $"「{selectedProfile?.Name}」有未保存的修改，是否保存？",
++                "未保存的修改",
++                MessageBoxButtons.YesNoCancel,
++                MessageBoxIcon.Question);
++
++            if (result == DialogResult.Cancel)
++            {
++                return false;
++            }
++
++            if (result == DialogResult.Yes)
++            {
++                buttonSave_Click(this, EventArgs.Empty);
++                return !EditMode; // 校验未通过时会停留在编辑态，不允许离开
++            }
++
++            _suppressLeavePrompt = true;
++            try
++            {
++                SelectProfile(true);
++                EditMode = false;
++            }
++            finally
++            {
++                _suppressLeavePrompt = false;
++            }
++
++            return true;
++        }
++
++        /// <summary>保存前的输入校验；返回 null 表示通过。</summary>
++        private string? ValidateProfileInput(Profile profile, string name, string computer)
++        {
++            var trimmedName = name.Trim();
++            var trimmedComputer = computer.Trim();
++
++            if (trimmedName.Length == 0)
++            {
++                return "名称不能为空。";
++            }
++
++            if (trimmedComputer.Length == 0)
++            {
++                return "主机地址不能为空（可写成 host 或 host:端口）。";
++            }
++
++            if (trimmedComputer.Any(char.IsWhiteSpace))
++            {
++                return "主机地址不能包含空格。";
++            }
++
++            var duplicated = _config?.Profiles.Any(p => !ReferenceEquals(p, profile)
++                && string.Equals(p.Name.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase)) ?? false;
++
++            if (duplicated)
++            {
++                return $"已经存在名为「{trimmedName}」的条目，请换一个名称。";
++            }
++
++            return null;
++        }
++
++        /// <summary>改名后清理旧的 .rdp 文件，避免遗留文件与同名条目共用。</summary>
++        private static void DeleteReplacedRdpFile(string oldFilename, string newFilename)
++        {
++            if (String.IsNullOrWhiteSpace(oldFilename))
++            {
++                return;
++            }
++
++            var oldPath = Config.ResolveRdpFilename(oldFilename);
++            var newPath = Config.ResolveRdpFilename(newFilename);
++
++            if (String.IsNullOrWhiteSpace(oldPath) || String.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
++            {
++                return;
++            }
++
++            try
++            {
++                if (File.Exists(oldPath))
++                {
++                    File.Delete(oldPath);
++                }
++            }
++            catch (Exception ex)
++            {
++                Logger.Warning($"Failed to remove old RDP file: {oldPath} ({ex.Message})");
++            }
+         }
+ 
+         private void LoadAdvancedSettings(Profile profile)
+@@ -672,10 +893,13 @@ namespace RDP_Portal
+             // Resolution
+             string resolution = $"{profile.DesktopWidth}x{profile.DesktopHeight}";
+             int resIndex = comboBoxResolution.Items.IndexOf(resolution);
+-            if (resIndex >= 0)
+-                comboBoxResolution.SelectedIndex = resIndex;
+-            else
+-                comboBoxResolution.SelectedIndex = 2; // Default 1280x720
++            if (resIndex < 0 && profile.DesktopWidth > 0 && profile.DesktopHeight > 0)
++            {
++                // 保留非预设分辨率（例如导入的 2560x1080），避免保存时被静默改写成默认值
++                comboBoxResolution.Items.Add(resolution);
++                resIndex = comboBoxResolution.Items.IndexOf(resolution);
++            }
++            comboBoxResolution.SelectedIndex = resIndex >= 0 ? resIndex : 2;
+ 
+             // Screen mode: 0=Windowed, 1=Full Screen, 2=All Monitors
+             if (profile.ScreenMode == 2 && profile.UseMultiMon == 1)
+@@ -730,25 +954,31 @@ namespace RDP_Portal
+ 
+         private void buttonDelete_Click(object sender, EventArgs e)
+         {
++            if (treeViewProfiles.SelectedNode?.Tag is not Profile toDelete)
++            {
++                return;
++            }
++
+             var confirmResult = MessageBox.Show(
+                 "Are you sure to delete this profile?",
+                 "Confirm",
+                 MessageBoxButtons.YesNo);
+ 
+-            if (confirmResult == DialogResult.Yes)
++            if (confirmResult != DialogResult.Yes)
+             {
+-                if (treeViewProfiles.SelectedNode != null && treeViewProfiles.SelectedNode.Tag is Profile toDelete)
+-                {
+-                    toDelete.Delete();
+-                    _config!.DeleteProfile(toDelete);
+-                    PopulateTree();
++                return;
++            }
+ 
+-                    if (_config.Profiles.Count == 0)
+-                    {
+-                        AddNewProfile();
+-                        PopulateTree();
+-                    }
+-                }
++            toDelete.Delete();
++            _config!.DeleteProfile(toDelete);
++
++            // 清空选中态，避免右侧仍能对已删除的条目发起连接
++            selectedProfile = null;
++            PopulateTree(selectProfile: _config.Profiles.FirstOrDefault());
++
++            if (_config.Profiles.Count == 0)
++            {
++                AddNewProfile();
+             }
+         }
+ 
+@@ -762,16 +992,32 @@ namespace RDP_Portal
+ 
+             try
+             {
++                var validationError = ValidateProfileInput(profile, textBoxName.Text, textBoxComputer.Text);
++                if (validationError != null)
++                {
++                    MessageBox.Show(validationError, "Cannot save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
++                    return;
++                }
++
++                var oldFilename = profile.Filename;
++                var oldName = profile.Name;
++
+                 profile.JustAdded = false;
+ 
+-                profile.Name = textBoxName.Text;
+-                profile.Computer = textBoxComputer.Text;
++                profile.Name = textBoxName.Text.Trim();
++                profile.Computer = textBoxComputer.Text.Trim();
+                 profile.Username = textBoxUsername.Text;
+                 profile.Password = textBoxPassword.Text;
+                 profile.Domain = textBoxDomain.Text;
+ 
+                 SaveAdvancedSettings(profile);
+ 
++                // 改名后让 .rdp 文件名跟随，避免旧文件残留并与同名条目共用文件
++                if (!string.Equals(oldName, profile.Name, StringComparison.Ordinal) && !String.IsNullOrWhiteSpace(oldFilename))
++                {
++                    profile.Filename = "";
++                }
++
+                 // Try to prepare RDP file but do not let file I/O failures prevent DB save
+                 try
+                 {
+@@ -782,6 +1028,8 @@ namespace RDP_Portal
+                     Logger.Error($"PrepareRdpFile failed for profile: {profile.Name}", ex);
+                 }
+ 
++                DeleteReplacedRdpFile(oldFilename, profile.Filename);
++
+                 // Persist to database
+                 _config!.Save();
+                 EditMode = false;
+@@ -854,6 +1102,12 @@ namespace RDP_Portal
+ 
+         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
+         {
++            if (!ConfirmLeaveDirty())
++            {
++                e.Cancel = true;
++                return;
++            }
++
+             try
+             {
+                 _config!.WindowLeft = Left;
+@@ -935,14 +1189,14 @@ namespace RDP_Portal
+                     string targetGroupName;
+                     if (targetNode.Tag is Profile)
+                     {
+-                        targetGroupName = targetNode.Parent?.Text ?? "";
++                        targetGroupName = GroupNameOfProfileNode(targetNode);
+                     }
+                     else
+                     {
+-                        targetGroupName = targetNode.Text;
++                        targetGroupName = GroupNameOfNode(targetNode);
+                     }
+ 
+-                    if (profile.GroupName != targetGroupName)
++                    if (!string.Equals(profile.GroupName, targetGroupName, StringComparison.Ordinal))
+                     {
+                         profile.GroupName = targetGroupName;
+                         _config?.Save();
+@@ -987,6 +1241,53 @@ namespace RDP_Portal
+             // Groups are managed by the tree view; no UI combo to update.
+         }
+ 
++        /// <summary>
++        /// 取分组节点保存的内部键：真实分组为分组名，未分组固定为空字符串。
++        /// 显示文案不参与任何比较。
++        /// </summary>
++        private static string GroupNameOfNode(TreeNode? node)
++        {
++            return node?.Tag as string ?? "";
++        }
++
++        private static string GroupNameOfProfileNode(TreeNode node)
++        {
++            return GroupNameOfNode(node.Parent);
++        }
++
++        /// <summary>按搜索词重建树，尽量保留当前选中项，且不触发"未保存"提示。</summary>
++        private void ApplyFilter()
++        {
++            _suppressLeavePrompt = true;
++            try
++            {
++                PopulateTree(selectProfile: selectedProfile);
++            }
++            finally
++            {
++                _suppressLeavePrompt = false;
++            }
++        }
++
++        private void UpdateEmptyStateHint()
++        {
++            var hasProfileNode = treeViewProfiles.Nodes
++                .Cast<TreeNode>()
++                .Any(g => g.Nodes.Count > 0);
++            var search = textBoxSearch.Text.Trim();
++
++            labelEmptyState.Visible = !hasProfileNode;
++            if (!hasProfileNode)
++            {
++                labelEmptyState.Text = search.Length > 0
++                    ? $"没有匹配「{search}」的条目"
++                    : "还没有连接条目" + Environment.NewLine + Environment.NewLine +
++                      "在左侧列表右键 → New Profile 创建第一条连接" + Environment.NewLine +
++                      "右键 → New Group 可以先建分组";
++                labelEmptyState.BringToFront();
++            }
++        }
++
+         private void PopulateTree(Profile? selectProfile = null)
+         {
+             treeViewProfiles.BeginUpdate();
+@@ -994,27 +1295,36 @@ namespace RDP_Portal
+ 
+             var config = _config ?? throw new InvalidOperationException("Config not loaded");
+ 
+-            var groupSet = new HashSet<Group>();
++            var search = textBoxSearch.Text.Trim();
+ 
+-            if (config.Groups != null)
+-            {
+-                foreach (var g in config.Groups.Where(x => !String.IsNullOrWhiteSpace(x.GroupName)))
+-                {
+-                    groupSet.Add(g);
+-                }
+-            }
++            bool Matches(Profile p) =>
++                search.Length == 0
++                || p.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
++                || (p.Computer ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
++
++            var visibleProfiles = config.Profiles.Where(Matches).ToList();
+ 
+-            var groupNames = groupSet.OrderBy(x => x);
++            // 未分组的内部键固定为空字符串，与真实分组名互不影响；显示文案由 GroupLayout 统一提供
++            var realGroupNames = (config.Groups ?? new List<Group>())
++                .Select(g => g.GroupName)
++                .Where(n => !String.IsNullOrWhiteSpace(n))
++                .ToList();
+ 
+-            foreach (var group in groupNames)
++            var groups = GroupLayout.BuildGroupNodes(
++                realGroupNames,
++                visibleProfiles.Select(p => (string?)p.GroupName));
++
++            foreach (var group in groups)
+             {
+-                var groupNode = new TreeNode(group.GroupName)
++                var groupNode = new TreeNode(group.Value)
+                 {
++                    Tag = group.Key,
+                     ImageIndex = 0,
+                     SelectedImageIndex = 0
+                 };
+ 
+-                var profilesInGroup = config.Profiles.Where(p => (string.IsNullOrWhiteSpace(p.GroupName) ? "Ungrouped" : p.GroupName) == group.GroupName);
++                var profilesInGroup = visibleProfiles.Where(p =>
++                    string.Equals(GroupLayout.KeyOf(p.GroupName, realGroupNames), group.Key, StringComparison.OrdinalIgnoreCase));
+                 foreach (var profile in profilesInGroup)
+                 {
+                     var node = new TreeNode(profile.Name)
+@@ -1026,6 +1336,12 @@ namespace RDP_Portal
+                     groupNode.Nodes.Add(node);
+                 }
+ 
++                // 搜索时隐藏没有命中的分组，避免结果里全是空分组
++                if (search.Length > 0 && groupNode.Nodes.Count == 0)
++                {
++                    continue;
++                }
++
+                 // add group node even if it has no children (shows empty group)
+                 treeViewProfiles.Nodes.Add(groupNode);
+             }
+@@ -1033,6 +1349,8 @@ namespace RDP_Portal
+             treeViewProfiles.EndUpdate();
+             treeViewProfiles.ExpandAll();
+ 
++            UpdateEmptyStateHint();
++
+             // restore or select node
+             if (selectProfile != null)
+             {
+@@ -1088,7 +1406,7 @@ namespace RDP_Portal
+ 
+             foreach (Profile p in _config!.Profiles)
+             {
+-                sb.AppendLine($"\"{EscapeCsv(p.Name)}\",\"{EscapeCsv(p.Computer)}\",\"{EscapeCsv(p.Username)}\",\"{EscapeCsv(p.Domain)}\",\"{EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
++                sb.AppendLine($"\"{StringUtil.EscapeCsv(p.Name)}\",\"{StringUtil.EscapeCsv(p.Computer)}\",\"{StringUtil.EscapeCsv(p.Username)}\",\"{StringUtil.EscapeCsv(p.Domain)}\",\"{StringUtil.EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
+             }
+ 
+             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+@@ -1110,12 +1428,6 @@ namespace RDP_Portal
+             MessageBox.Show($"Exported {exportData.Profiles.Count} profiles and {exportData.Groups.Count} groups to {path}");
+         }
+ 
+-        private static string EscapeCsv(string value)
+-        {
+-            if (value == null) return "";
+-            return value.Replace("\"", "\"\"");
+-        }
+-
+         private void buttonImport_Click(object sender, EventArgs e)
+         {
+             try
+diff --git a/src/Profile.cs b/src/Profile.cs
+index 397348a..b2a2445 100644
+--- a/src/Profile.cs
++++ b/src/Profile.cs
+@@ -102,6 +102,10 @@ namespace RDP_Portal
+                     }
+                     Filename = Path.Combine(Config.rdpDir, name + ".rdp");
+                 }
++                else
++                {
++                    Filename = Config.ResolveRdpFilename(Filename);
++                }
+ 
+                 if (!File.Exists(Filename))
+                 {
+@@ -135,61 +139,42 @@ namespace RDP_Portal
+                     "enablecredsspsupport:",
+                 };
+ 
+-                var result = new List<string>();
+-
+-                foreach (var line in lines)
+-                {
+-                    var ok = true;
+-
+-                    foreach (var startKeyword in removeList)
+-                    {
+-                        if (line.StartsWith(startKeyword))
+-                        {
+-                            ok = false;
+-                            break;
+-                        }
+-                    }
+-
+-                    if (ok)
+-                    {
+-                        result.Add(line);
+-                    }
+-                }
++                var generated = new List<string>();
+ 
+                 if (Computer != "")
+                 {
+-                    result.Add("full address:s:" + Computer);
++                    generated.Add("full address:s:" + Computer);
+                 }
+ 
+                 if (Username != "")
+                 {
+-                    result.Add("username:s:" + Username);
++                    generated.Add("username:s:" + Username);
+                 }
+ 
+                 if (Password != "")
+                 {
+-                    result.Add("password 51:b:" + GetRDPEncryptedPassword());
++                    generated.Add("password 51:b:" + GetRDPEncryptedPassword());
+                 }
+ 
+                 if (Domain != "")
+                 {
+-                    result.Add("domain:s:" + Domain);
++                    generated.Add("domain:s:" + Domain);
+                 }
+ 
+-                result.Add("desktopwidth:i:" + DesktopWidth);
+-                result.Add("desktopheight:i:" + DesktopHeight);
+-                result.Add("screen mode id:i:" + ScreenMode);
+-                result.Add("use multimon:i:" + UseMultiMon);
+-                result.Add("session bpp:i:" + ColorDepth);
+-                result.Add("audiomode:i:" + AudioMode);
+-                result.Add("redirectprinters:i:" + RedirectPrinters);
+-                result.Add("redirectclipboard:i:" + RedirectClipboard);
+-                result.Add("redirectdrives:i:" + RedirectDrives);
+-                result.Add("redirectports:i:" + RedirectPorts);
+-                result.Add("redirectsmartcards:i:" + RedirectSmartCards);
+-                result.Add("prompt for credentials:i:" + PromptForCredentials);
+-                result.Add("authentication level:i:" + AuthenticationLevel);
+-                result.Add("enablecredsspsupport:i:" + EnableCredSSPSupport);
++                generated.Add("desktopwidth:i:" + DesktopWidth);
++                generated.Add("desktopheight:i:" + DesktopHeight);
++                generated.Add("screen mode id:i:" + ScreenMode);
++                generated.Add("use multimon:i:" + UseMultiMon);
++                generated.Add("session bpp:i:" + ColorDepth);
++                generated.Add("audiomode:i:" + AudioMode);
++                generated.Add("redirectprinters:i:" + RedirectPrinters);
++                generated.Add("redirectclipboard:i:" + RedirectClipboard);
++                generated.Add("redirectdrives:i:" + RedirectDrives);
++                generated.Add("redirectports:i:" + RedirectPorts);
++                generated.Add("redirectsmartcards:i:" + RedirectSmartCards);
++                generated.Add("prompt for credentials:i:" + PromptForCredentials);
++                generated.Add("authentication level:i:" + AuthenticationLevel);
++                generated.Add("enablecredsspsupport:i:" + EnableCredSSPSupport);
+ 
+                 var xBuffer = 10;
+                 var yBuffer = 25;
+@@ -199,13 +184,15 @@ namespace RDP_Portal
+                 var top = resolution.Size.Height / 2 - DesktopHeight / 2 - yBuffer;
+                 var right = resolution.Size.Width / 2 + DesktopWidth / 2 + xBuffer;
+                 var bottom = resolution.Size.Height / 2 + DesktopHeight / 2 + yBuffer;
+-                result.Add($"winposstr:s:0,1,{left},{top},{right},{bottom}");
++                generated.Add($"winposstr:s:0,1,{left},{top},{right},{bottom}");
+ 
+                 if (justCreated)
+                 {
+-                    result.Add("promptcredentialonce:i:0");
++                    generated.Add("promptcredentialonce:i:0");
+                 }
+ 
++                var result = RdpFile.Merge(lines, generated, removeList);
++
+                 var writer = new StreamWriter(Filename, false);
+ 
+                 foreach (var line in result)
+@@ -228,9 +215,10 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                if (File.Exists(Filename))
++                var path = Config.ResolveRdpFilename(Filename);
++                if (File.Exists(path))
+                 {
+-                    File.Delete(Filename);
++                    File.Delete(path);
+                 }
+             }
+             catch (Exception ex)
+diff --git a/src/ProfileRepository.cs b/src/ProfileRepository.cs
+index cdb74ab..6384217 100644
+--- a/src/ProfileRepository.cs
++++ b/src/ProfileRepository.cs
+@@ -21,7 +21,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var profiles = connection.Query<Profile>("SELECT * FROM Profiles ORDER BY Id").ToList();
+                 return profiles;
+             }
+@@ -36,7 +36,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = @"
+                     INSERT INTO Profiles (
+                         Name, Filename, Computer, Username, EncryptedPassword, Domain, GroupName,
+@@ -65,7 +65,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = @"
+                     UPDATE Profiles SET
+                         Name = @Name,
+@@ -105,7 +105,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("DELETE FROM Profiles WHERE Id = @Id", new { Id = id });
+                 Logger.Info($"Deleted profile with ID: {id}");
+             }
+@@ -120,7 +120,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 return connection.Query<Group>("SELECT * FROM Groups ORDER BY GroupName").ToList();
+             }
+             catch (Exception ex)
+@@ -134,7 +134,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = "INSERT INTO Groups (GroupName) VALUES (@GroupName); SELECT last_insert_rowid();";
+                 var id = connection.ExecuteScalar<int>(sql, group);
+                 Logger.Info($"Created group: {group.GroupName}");
+@@ -151,7 +151,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("UPDATE Groups SET GroupName = @GroupName WHERE Id = @Id", group);
+                 Logger.Info($"Updated group: {group.GroupName}");
+             }
+@@ -166,7 +166,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("DELETE FROM Groups WHERE Id = @Id", new { Id = id });
+                 Logger.Info($"Deleted group with ID: {id}");
+             }
+@@ -181,7 +181,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 connection.Execute("DELETE FROM Groups WHERE GroupName = @GroupName", new { GroupName = groupName });
+                 Logger.Info($"Deleted group: {groupName}");
+             }
+@@ -196,7 +196,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 return connection.ExecuteScalar<string?>("SELECT Value FROM Settings WHERE Key = @Key", new { Key = key });
+             }
+             catch (Exception ex)
+@@ -210,7 +210,7 @@ namespace RDP_Portal
+         {
+             try
+             {
+-                using var connection = _context.GetConnection();
++                using var connection = _context.CreateConnection();
+                 var sql = "INSERT OR REPLACE INTO Settings (Key, Value) VALUES (@Key, @Value)";
+                 connection.Execute(sql, new { Key = key, Value = value });
+             }
+diff --git a/src/RdpFile.cs b/src/RdpFile.cs
+index 87b0aa4..8be5b6a 100644
+--- a/src/RdpFile.cs
++++ b/src/RdpFile.cs
+@@ -1,5 +1,46 @@
+-namespace RDP_Portal {
+-    public class RdpFile {
+-        
++using System;
++using System.Collections.Generic;
++
++namespace RDP_Portal
++{
++    /// <summary>
++    /// .rdp 文本的合并逻辑。刻意不依赖 WinForms 与文件 IO，便于单元测试。
++    /// </summary>
++    public static class RdpFile
++    {
++        /// <summary>
++        /// 保留 existing 中所有不以 removePrefixes 开头的行，再按顺序追加 generated。
++        /// 这样 mstsc 自行维护的未知键（网关、认证等）不会被本程序覆盖。
++        /// </summary>
++        public static List<string> Merge(
++            IEnumerable<string> existing,
++            IEnumerable<string> generated,
++            IEnumerable<string> removePrefixes)
++        {
++            var prefixes = new List<string>(removePrefixes);
++            var result = new List<string>();
++
++            foreach (var line in existing)
++            {
++                var keep = true;
++
++                foreach (var prefix in prefixes)
++                {
++                    if (line.StartsWith(prefix, StringComparison.Ordinal))
++                    {
++                        keep = false;
++                        break;
++                    }
++                }
++
++                if (keep)
++                {
++                    result.Add(line);
++                }
++            }
++
++            result.AddRange(generated);
++            return result;
++        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/StringUtil.cs b/src/StringUtil.cs
+index bff91f0..1424a16 100644
+--- a/src/StringUtil.cs
++++ b/src/StringUtil.cs
+@@ -29,4 +29,10 @@ public static class StringUtil {
+         return new string(Enumerable.Repeat(chars, len)
+             .Select(s => s[random.Next(s.Length)]).ToArray());
+     }
++
++    /// <summary>CSV 字段转义：把字段内的双引号翻倍。</summary>
++    public static string EscapeCsv(string? value) {
++        if (value == null) return "";
++        return value.Replace("\"", "\"\"");
++    }
+ }
+diff --git a/tests/RdpPortal.Tests/GroupLayoutTests.cs b/tests/RdpPortal.Tests/GroupLayoutTests.cs
+new file mode 100644
+index 0000000..c591537
+--- /dev/null
++++ b/tests/RdpPortal.Tests/GroupLayoutTests.cs
+@@ -0,0 +1,65 @@
++using System.Collections.Generic;
++using System.Linq;
++using RDP_Portal;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class GroupLayoutTests
++    {
++        [Fact]
++        public void KeyOf_BlankName_IsUngroupedKey()
++        {
++            Assert.Equal(GroupLayout.UngroupedKey, GroupLayout.KeyOf(null, new[] { "Ops" }));
++            Assert.Equal(GroupLayout.UngroupedKey, GroupLayout.KeyOf("   ", new[] { "Ops" }));
++        }
++
++        [Fact]
++        public void KeyOf_MissingGroup_FallsBackToUngrouped()
++        {
++            Assert.Equal(GroupLayout.UngroupedKey, GroupLayout.KeyOf("Ghost", new[] { "Ops" }));
++        }
++
++        [Fact]
++        public void KeyOf_MatchesCaseInsensitively_AndReturnsStoredName()
++        {
++            Assert.Equal("Ops", GroupLayout.KeyOf("OPS", new[] { "Ops" }));
++        }
++
++        [Fact]
++        public void BuildGroupNodes_RealGroupNamedUngrouped_DoesNotSwallowUngroupedProfiles()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "未分组" }, new[] { "未分组", null });
++
++            Assert.Equal(2, nodes.Count);
++            Assert.Equal(new KeyValuePair<string, string>("未分组", "未分组"), nodes[0]);
++            Assert.Equal(new KeyValuePair<string, string>(GroupLayout.UngroupedKey, "未分组"), nodes[1]);
++        }
++
++        [Fact]
++        public void BuildGroupNodes_NoUngroupedNodeWhenEveryProfileHasRealGroup()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "Ops" }, new[] { "Ops" });
++
++            Assert.Single(nodes);
++            Assert.Equal("Ops", nodes[0].Key);
++        }
++
++        [Fact]
++        public void BuildGroupNodes_AddsUngroupedLast()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "Zulu", "Alpha" }, new[] { "Alpha", "" });
++
++            Assert.Equal(new[] { "Alpha", "Zulu", GroupLayout.UngroupedKey }, nodes.Select(n => n.Key).ToArray());
++            Assert.Equal(GroupLayout.UngroupedDisplayName, nodes.Last().Value);
++        }
++
++        [Fact]
++        public void BuildGroupNodes_DeduplicatesNamesIgnoringCaseAndSkipsBlanks()
++        {
++            var nodes = GroupLayout.BuildGroupNodes(new[] { "Ops", "ops", "  " }, new[] { "Ops" });
++
++            Assert.Single(nodes);
++        }
++    }
++}
+diff --git a/tests/RdpPortal.Tests/RdpFileTests.cs b/tests/RdpPortal.Tests/RdpFileTests.cs
+new file mode 100644
+index 0000000..2231e63
+--- /dev/null
++++ b/tests/RdpPortal.Tests/RdpFileTests.cs
+@@ -0,0 +1,84 @@
++using System;
++using RDP_Portal;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class RdpFileTests
++    {
++        private static readonly string[] RemovePrefixes =
++        {
++            "full address:",
++            "password",
++            "winposstr",
++            "desktopwidth:"
++        };
++
++        [Fact]
++        public void Merge_KeepsUnknownKeysAndAppendsGeneratedLines()
++        {
++            var existing = new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "full address:s:old-host",
++                "desktopwidth:i:800",
++                "audiomode:i:0"
++            };
++
++            var generated = new[] { "full address:s:new-host", "desktopwidth:i:1920" };
++
++            var result = RdpFile.Merge(existing, generated, RemovePrefixes);
++
++            Assert.Equal(new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "audiomode:i:0",
++                "full address:s:new-host",
++                "desktopwidth:i:1920"
++            }, result);
++        }
++
++        [Fact]
++        public void Merge_EmptyExisting_ReturnsGeneratedOnly()
++        {
++            var result = RdpFile.Merge(
++                Array.Empty<string>(),
++                new[] { "full address:s:host", "audiomode:i:0" },
++                RemovePrefixes);
++
++            Assert.Equal(new[] { "full address:s:host", "audiomode:i:0" }, result);
++        }
++
++        [Fact]
++        public void Merge_ReplacesEveryPasswordPrefixedLine()
++        {
++            var existing = new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "password 51:b:OLD1",
++                "password 51:b:OLD2",
++                "promptcredentialonce:i:0"
++            };
++
++            var result = RdpFile.Merge(existing, new[] { "password 51:b:NEW" }, RemovePrefixes);
++
++            Assert.Equal(new[]
++            {
++                "gatewayhostname:s:gw.corp.local",
++                "promptcredentialonce:i:0",
++                "password 51:b:NEW"
++            }, result);
++        }
++
++        [Fact]
++        public void Merge_WithoutPrefixes_KeepsAllExistingLines()
++        {
++            var result = RdpFile.Merge(
++                new[] { "a:i:1", "b:s:2" },
++                new[] { "c:i:3" },
++                Array.Empty<string>());
++
++            Assert.Equal(new[] { "a:i:1", "b:s:2", "c:i:3" }, result);
++        }
++    }
++}
+diff --git a/tests/RdpPortal.Tests/RdpPortal.Tests.csproj b/tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+new file mode 100644
+index 0000000..7a7130b
+--- /dev/null
++++ b/tests/RdpPortal.Tests/RdpPortal.Tests.csproj
+@@ -0,0 +1,26 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <PropertyGroup>
++    <TargetFramework>net10.0</TargetFramework>
++    <Nullable>enable</Nullable>
++    <LangVersion>12</LangVersion>
++    <IsPackable>false</IsPackable>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
++    <PackageReference Include="xunit" Version="2.9.3" />
++    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
++  </ItemGroup>
++
++  <!--
++    主工程是 net10.0-windows + WinForms，无法在 Linux/CI(ubuntu) 上引用运行。
++    这里直接链接纯逻辑源文件（不复制），保证测试的就是生产代码本身。
++  -->
++  <ItemGroup>
++    <Compile Include="../../src/StringUtil.cs" Link="src/StringUtil.cs" />
++    <Compile Include="../../src/RdpFile.cs" Link="src/RdpFile.cs" />
++    <Compile Include="../../src/GroupLayout.cs" Link="src/GroupLayout.cs" />
++  </ItemGroup>
++
++</Project>
+diff --git a/tests/RdpPortal.Tests/StringUtilTests.cs b/tests/RdpPortal.Tests/StringUtilTests.cs
+new file mode 100644
+index 0000000..9fc7fa2
+--- /dev/null
++++ b/tests/RdpPortal.Tests/StringUtilTests.cs
+@@ -0,0 +1,48 @@
++using System;
++using Xunit;
++
++namespace RdpPortal.Tests
++{
++    public class StringUtilTests
++    {
++        [Theory]
++        [InlineData("p@ssw0rd")]
++        [InlineData("密码Password123")]
++        [InlineData("")]
++        public void EncryptThenDecrypt_RoundTrips(string plain)
++        {
++            var encrypted = plain.Encrypt();
++
++            Assert.Equal(plain, encrypted.Decrypt());
++        }
++
++        [Fact]
++        public void Encrypt_ProducesBase64DifferentFromPlainText()
++        {
++            const string plain = "p@ssw0rd";
++
++            var encrypted = plain.Encrypt();
++
++            Assert.NotEqual(plain, encrypted);
++            Assert.NotEmpty(Convert.FromBase64String(encrypted));
++        }
++
++        [Fact]
++        public void EscapeCsv_DoublesQuotes()
++        {
++            Assert.Equal("a\"\"b", StringUtil.EscapeCsv("a\"b"));
++        }
++
++        [Fact]
++        public void EscapeCsv_KeepsPlainFieldUnchanged()
++        {
++            Assert.Equal("plain", StringUtil.EscapeCsv("plain"));
++        }
++
++        [Fact]
++        public void EscapeCsv_NullBecomesEmptyString()
++        {
++            Assert.Equal("", StringUtil.EscapeCsv(null));
++        }
++    }
++}

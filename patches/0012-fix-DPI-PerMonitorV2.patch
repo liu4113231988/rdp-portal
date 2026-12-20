@@ -1,0 +1,78 @@
+From 9930578af2963abe10ccf5771ec772bb3d3163eb Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:09:16 +0800
+Subject: [PATCH 12/15] =?UTF-8?q?fix(=E9=AB=98DPI):=20=E7=94=B1=E4=BB=A3?=
+ =?UTF-8?q?=E7=A0=81=E5=A3=B0=E6=98=8E=20PerMonitorV2=20=E5=B9=B6=E8=AE=A9?=
+ =?UTF-8?q?=E8=AE=BE=E7=BD=AE=E8=A1=8C=E8=87=AA=E9=80=82=E5=BA=94=E9=AB=98?=
+ =?UTF-8?q?=E5=BA=A6?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+清单与代码此前只声明不生效的组合（清单声明 PerMonitorV2、代码未设 HighDpiMode），
+且设置区固定 36px 行高，在 125%/150% 缩放下易裁切文字。现在清单移除高 DPI 声明、
+由 Application.SetHighDpiMode 统一设置，TableLayout 行改为 AutoSize。
+注意：实际缩放表现需在 Windows 多档 DPI 下复核。
+---
+ Program.cs               |  1 +
+ app.manifest             |  2 --
+ src/MainForm.Designer.cs | 18 +++++++++---------
+ 3 files changed, 10 insertions(+), 11 deletions(-)
+
+diff --git a/Program.cs b/Program.cs
+index a2bdf02..b5d77fb 100644
+--- a/Program.cs
++++ b/Program.cs
+@@ -11,6 +11,7 @@ namespace RDP_Portal {
+         /// </summary>
+         [STAThread]
+         static void Main() {
++            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+             Application.EnableVisualStyles();
+             Application.SetCompatibleTextRenderingDefault(false);
+ 
+diff --git a/app.manifest b/app.manifest
+index b793fe4..7bdd95a 100644
+--- a/app.manifest
++++ b/app.manifest
+@@ -2,8 +2,6 @@
+ <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+     <asmv3:application>
+         <asmv3:windowsSettings>
+-            <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
+-            <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+         </asmv3:windowsSettings>
+     </asmv3:application>
+     <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+diff --git a/src/MainForm.Designer.cs b/src/MainForm.Designer.cs
+index a2633f1..e9d69aa 100644
+--- a/src/MainForm.Designer.cs
++++ b/src/MainForm.Designer.cs
+@@ -171,15 +171,15 @@ namespace RDP_Portal {
+             tableLayoutPanelSettings.Margin = new System.Windows.Forms.Padding(0);
+             tableLayoutPanelSettings.Name = "tableLayoutPanelSettings";
+             tableLayoutPanelSettings.RowCount = 9;
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 36F));
+-            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Absolute, 45F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
++            tableLayoutPanelSettings.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.AutoSize, 0F));
+             tableLayoutPanelSettings.Size = new System.Drawing.Size(416, 335);
+             tableLayoutPanelSettings.TabIndex = 0;
+             // 
+-- 
+2.47.3
+

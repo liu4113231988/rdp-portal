@@ -1,0 +1,210 @@
+From 67915f44c9a32fb6cc7b94fade064aa426e5e408 Mon Sep 17 00:00:00 2001
+From: Trae Agent <agent@trae.local>
+Date: Sun, 20 Dec 2026 13:09:08 +0800
+Subject: [PATCH 11/15] =?UTF-8?q?feat(=E5=88=97=E8=A1=A8):=20=E5=A2=9E?=
+ =?UTF-8?q?=E5=8A=A0=E6=90=9C=E7=B4=A2=E8=BF=87=E6=BB=A4=E3=80=81=E7=A9=BA?=
+ =?UTF-8?q?=E7=8A=B6=E6=80=81=E5=BC=95=E5=AF=BC=E4=B8=8E=E5=90=8D=E7=A7=B0?=
+ =?UTF-8?q?=E5=8D=A0=E4=BD=8D=E6=8F=90=E7=A4=BA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+树上方新增搜索框，按名称/主机过滤，搜索时隐藏未命中的空分组，并尽量保留当前
+选中项；列表为空或在搜索无结果时显示引导文案（右键创建条目或分组），避免空
+窗口无从下手。名称输入框改用占位提示标明必填，不再额外占用垂直空间。
+---
+ src/MainForm.Designer.cs | 32 +++++++++++++++++++++--
+ src/MainForm.cs          | 56 +++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 83 insertions(+), 5 deletions(-)
+
+diff --git a/src/MainForm.Designer.cs b/src/MainForm.Designer.cs
+index b0725c6..a2633f1 100644
+--- a/src/MainForm.Designer.cs
++++ b/src/MainForm.Designer.cs
+@@ -15,6 +15,8 @@ namespace RDP_Portal {
+         {
+             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
+             pictureBox1 = new System.Windows.Forms.PictureBox();
++            textBoxSearch = new System.Windows.Forms.TextBox();
++            labelEmptyState = new System.Windows.Forms.Label();
+             treeViewProfiles = new System.Windows.Forms.TreeView();
+             textBoxName = new System.Windows.Forms.TextBox();
+             panelSettings = new System.Windows.Forms.Panel();
+@@ -80,11 +82,11 @@ namespace RDP_Portal {
+             treeViewProfiles.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left;
+             treeViewProfiles.ImageIndex = 0;
+             treeViewProfiles.ImageList = imageListTreeView;
+-            treeViewProfiles.Location = new System.Drawing.Point(12, 113);
++            treeViewProfiles.Location = new System.Drawing.Point(12, 145);
+             treeViewProfiles.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+             treeViewProfiles.Name = "treeViewProfiles";
+             treeViewProfiles.SelectedImageIndex = 0;
+-            treeViewProfiles.Size = new System.Drawing.Size(180, 475);
++            treeViewProfiles.Size = new System.Drawing.Size(180, 443);
+             treeViewProfiles.TabIndex = 1;
+             treeViewProfiles.AfterSelect += treeViewProfiles_AfterSelect;
+             treeViewProfiles.NodeMouseDoubleClick += treeViewProfiles_NodeMouseDoubleClick;
+@@ -100,9 +102,31 @@ namespace RDP_Portal {
+             textBoxName.Location = new System.Drawing.Point(200, 113);
+             textBoxName.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+             textBoxName.Name = "textBoxName";
++            textBoxName.PlaceholderText = "名称（必填）";
+             textBoxName.Size = new System.Drawing.Size(416, 23);
+             textBoxName.TabIndex = 2;
+             // 
++            // textBoxSearch
++            // 
++            textBoxSearch.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left;
++            textBoxSearch.Location = new System.Drawing.Point(12, 113);
++            textBoxSearch.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
++            textBoxSearch.Name = "textBoxSearch";
++            textBoxSearch.PlaceholderText = "搜索名称或主机";
++            textBoxSearch.Size = new System.Drawing.Size(180, 23);
++            textBoxSearch.TabIndex = 1;
++            // 
++            // labelEmptyState
++            // 
++            labelEmptyState.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
++            labelEmptyState.ForeColor = System.Drawing.SystemColors.GrayText;
++            labelEmptyState.Location = new System.Drawing.Point(200, 150);
++            labelEmptyState.Name = "labelEmptyState";
++            labelEmptyState.Size = new System.Drawing.Size(416, 160);
++            labelEmptyState.TabIndex = 0;
++            labelEmptyState.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
++            labelEmptyState.Visible = false;
++            // 
+             // panelSettings
+             // 
+             panelSettings.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+@@ -527,6 +551,8 @@ namespace RDP_Portal {
+             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+             BackColor = System.Drawing.SystemColors.Control;
+             ClientSize = new System.Drawing.Size(628, 658);
++            Controls.Add(labelEmptyState);
++            Controls.Add(textBoxSearch);
+             Controls.Add(panelSettings);
+             Controls.Add(textBoxName);
+             Controls.Add(treeViewProfiles);
+@@ -551,6 +577,8 @@ namespace RDP_Portal {
+         }
+ 
+         private System.Windows.Forms.PictureBox pictureBox1;
++        private System.Windows.Forms.TextBox textBoxSearch;
++        private System.Windows.Forms.Label labelEmptyState;
+         private System.Windows.Forms.TreeView treeViewProfiles;
+         private System.Windows.Forms.TextBox textBoxName;
+         private System.Windows.Forms.Panel panelSettings;
+diff --git a/src/MainForm.cs b/src/MainForm.cs
+index b2df761..f414b21 100644
+--- a/src/MainForm.cs
++++ b/src/MainForm.cs
+@@ -151,9 +151,9 @@ namespace RDP_Portal
+                     ev.Cancel = true;
+                 }
+             };
++            textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
+ 
+             checkBoxKeepOpening.Checked = _config.KeepOpening;
+-
+             // Restore window position and size
+             if (_config.WindowLeft >= 0 && _config.WindowTop >= 0)
+             {
+@@ -1207,6 +1207,39 @@ namespace RDP_Portal
+             return GroupNameOfNode(node.Parent);
+         }
+ 
++        /// <summary>按搜索词重建树，尽量保留当前选中项，且不触发"未保存"提示。</summary>
++        private void ApplyFilter()
++        {
++            _suppressLeavePrompt = true;
++            try
++            {
++                PopulateTree(selectProfile: selectedProfile);
++            }
++            finally
++            {
++                _suppressLeavePrompt = false;
++            }
++        }
++
++        private void UpdateEmptyStateHint()
++        {
++            var hasProfileNode = treeViewProfiles.Nodes
++                .Cast<TreeNode>()
++                .Any(g => g.Nodes.Count > 0);
++            var search = textBoxSearch.Text.Trim();
++
++            labelEmptyState.Visible = !hasProfileNode;
++            if (!hasProfileNode)
++            {
++                labelEmptyState.Text = search.Length > 0
++                    ? $"没有匹配「{search}」的条目"
++                    : "还没有连接条目" + Environment.NewLine + Environment.NewLine +
++                      "在左侧列表右键 → New Profile 创建第一条连接" + Environment.NewLine +
++                      "右键 → New Group 可以先建分组";
++                labelEmptyState.BringToFront();
++            }
++        }
++
+         private void PopulateTree(Profile? selectProfile = null)
+         {
+             treeViewProfiles.BeginUpdate();
+@@ -1214,6 +1247,15 @@ namespace RDP_Portal
+ 
+             var config = _config ?? throw new InvalidOperationException("Config not loaded");
+ 
++            var search = textBoxSearch.Text.Trim();
++
++            bool Matches(Profile p) =>
++                search.Length == 0
++                || p.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
++                || (p.Computer ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
++
++            var visibleProfiles = config.Profiles.Where(Matches).ToList();
++
+             // 未分组的内部键固定为空字符串，与真实分组名互不影响；显示文案由 GroupLayout 统一提供
+             var realGroupNames = (config.Groups ?? new List<Group>())
+                 .Select(g => g.GroupName)
+@@ -1222,7 +1264,7 @@ namespace RDP_Portal
+ 
+             var groups = GroupLayout.BuildGroupNodes(
+                 realGroupNames,
+-                config.Profiles.Select(p => (string?)p.GroupName));
++                visibleProfiles.Select(p => (string?)p.GroupName));
+ 
+             foreach (var group in groups)
+             {
+@@ -1233,7 +1275,7 @@ namespace RDP_Portal
+                     SelectedImageIndex = 0
+                 };
+ 
+-                var profilesInGroup = config.Profiles.Where(p =>
++                var profilesInGroup = visibleProfiles.Where(p =>
+                     string.Equals(GroupLayout.KeyOf(p.GroupName, realGroupNames), group.Key, StringComparison.OrdinalIgnoreCase));
+                 foreach (var profile in profilesInGroup)
+                 {
+@@ -1246,6 +1288,12 @@ namespace RDP_Portal
+                     groupNode.Nodes.Add(node);
+                 }
+ 
++                // 搜索时隐藏没有命中的分组，避免结果里全是空分组
++                if (search.Length > 0 && groupNode.Nodes.Count == 0)
++                {
++                    continue;
++                }
++
+                 // add group node even if it has no children (shows empty group)
+                 treeViewProfiles.Nodes.Add(groupNode);
+             }
+@@ -1253,6 +1301,8 @@ namespace RDP_Portal
+             treeViewProfiles.EndUpdate();
+             treeViewProfiles.ExpandAll();
+ 
++            UpdateEmptyStateHint();
++
+             // restore or select node
+             if (selectProfile != null)
+             {
+-- 
+2.47.3
+
