@@ -30,8 +30,9 @@ namespace RDP_Portal
             }
             catch (Exception ex)
             {
+                // 不吞异常：带着未初始化的状态继续运行只会让后续操作更难定位
                 Logger.Error("Failed to initialize MainForm", ex);
-                MessageBox.Show("LOAD ERROR!");
+                throw;
             }
         }
 
