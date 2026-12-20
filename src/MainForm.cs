@@ -893,10 +893,13 @@ namespace RDP_Portal
             // Resolution
             string resolution = $"{profile.DesktopWidth}x{profile.DesktopHeight}";
             int resIndex = comboBoxResolution.Items.IndexOf(resolution);
-            if (resIndex >= 0)
-                comboBoxResolution.SelectedIndex = resIndex;
-            else
-                comboBoxResolution.SelectedIndex = 2; // Default 1280x720
+            if (resIndex < 0 && profile.DesktopWidth > 0 && profile.DesktopHeight > 0)
+            {
+                // 保留非预设分辨率（例如导入的 2560x1080），避免保存时被静默改写成默认值
+                comboBoxResolution.Items.Add(resolution);
+                resIndex = comboBoxResolution.Items.IndexOf(resolution);
+            }
+            comboBoxResolution.SelectedIndex = resIndex >= 0 ? resIndex : 2;
 
             // Screen mode: 0=Windowed, 1=Full Screen, 2=All Monitors
             if (profile.ScreenMode == 2 && profile.UseMultiMon == 1)
