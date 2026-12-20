@@ -151,9 +151,9 @@ namespace RDP_Portal
                     ev.Cancel = true;
                 }
             };
+            textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
 
             checkBoxKeepOpening.Checked = _config.KeepOpening;
-
             // Restore window position and size
             if (_config.WindowLeft >= 0 && _config.WindowTop >= 0)
             {
@@ -1207,12 +1207,54 @@ namespace RDP_Portal
             return GroupNameOfNode(node.Parent);
         }
 
+        /// <summary>按搜索词重建树，尽量保留当前选中项，且不触发"未保存"提示。</summary>
+        private void ApplyFilter()
+        {
+            _suppressLeavePrompt = true;
+            try
+            {
+                PopulateTree(selectProfile: selectedProfile);
+            }
+            finally
+            {
+                _suppressLeavePrompt = false;
+            }
+        }
+
+        private void UpdateEmptyStateHint()
+        {
+            var hasProfileNode = treeViewProfiles.Nodes
+                .Cast<TreeNode>()
+                .Any(g => g.Nodes.Count > 0);
+            var search = textBoxSearch.Text.Trim();
+
+            labelEmptyState.Visible = !hasProfileNode;
+            if (!hasProfileNode)
+            {
+                labelEmptyState.Text = search.Length > 0
+                    ? $"没有匹配「{search}」的条目"
+                    : "还没有连接条目" + Environment.NewLine + Environment.NewLine +
+                      "在左侧列表右键 → New Profile 创建第一条连接" + Environment.NewLine +
+                      "右键 → New Group 可以先建分组";
+                labelEmptyState.BringToFront();
+            }
+        }
+
         private void PopulateTree(Profile? selectProfile = null)
         {
             treeViewProfiles.BeginUpdate();
             treeViewProfiles.Nodes.Clear();
 
             var config = _config ?? throw new InvalidOperationException("Config not loaded");
+
+            var search = textBoxSearch.Text.Trim();
+
+            bool Matches(Profile p) =>
+                search.Length == 0
+                || p.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0
+                || (p.Computer ?? "").IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0;
+
+            var visibleProfiles = config.Profiles.Where(Matches).ToList();
 
             // 未分组的内部键固定为空字符串，与真实分组名互不影响；显示文案由 GroupLayout 统一提供
             var realGroupNames = (config.Groups ?? new List<Group>())
@@ -1222,7 +1264,7 @@ namespace RDP_Portal
 
             var groups = GroupLayout.BuildGroupNodes(
                 realGroupNames,
-                config.Profiles.Select(p => (string?)p.GroupName));
+                visibleProfiles.Select(p => (string?)p.GroupName));
 
             foreach (var group in groups)
             {
@@ -1233,7 +1275,7 @@ namespace RDP_Portal
                     SelectedImageIndex = 0
                 };
 
-                var profilesInGroup = config.Profiles.Where(p =>
+                var profilesInGroup = visibleProfiles.Where(p =>
                     string.Equals(GroupLayout.KeyOf(p.GroupName, realGroupNames), group.Key, StringComparison.OrdinalIgnoreCase));
                 foreach (var profile in profilesInGroup)
                 {
@@ -1246,12 +1288,20 @@ namespace RDP_Portal
                     groupNode.Nodes.Add(node);
                 }
 
+                // 搜索时隐藏没有命中的分组，避免结果里全是空分组
+                if (search.Length > 0 && groupNode.Nodes.Count == 0)
+                {
+                    continue;
+                }
+
                 // add group node even if it has no children (shows empty group)
                 treeViewProfiles.Nodes.Add(groupNode);
             }
 
             treeViewProfiles.EndUpdate();
             treeViewProfiles.ExpandAll();
+
+            UpdateEmptyStateHint();
 
             // restore or select node
             if (selectProfile != null)

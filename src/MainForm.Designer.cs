@@ -15,6 +15,8 @@ namespace RDP_Portal {
         {
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
             pictureBox1 = new System.Windows.Forms.PictureBox();
+            textBoxSearch = new System.Windows.Forms.TextBox();
+            labelEmptyState = new System.Windows.Forms.Label();
             treeViewProfiles = new System.Windows.Forms.TreeView();
             textBoxName = new System.Windows.Forms.TextBox();
             panelSettings = new System.Windows.Forms.Panel();
@@ -80,11 +82,11 @@ namespace RDP_Portal {
             treeViewProfiles.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left;
             treeViewProfiles.ImageIndex = 0;
             treeViewProfiles.ImageList = imageListTreeView;
-            treeViewProfiles.Location = new System.Drawing.Point(12, 113);
+            treeViewProfiles.Location = new System.Drawing.Point(12, 145);
             treeViewProfiles.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
             treeViewProfiles.Name = "treeViewProfiles";
             treeViewProfiles.SelectedImageIndex = 0;
-            treeViewProfiles.Size = new System.Drawing.Size(180, 475);
+            treeViewProfiles.Size = new System.Drawing.Size(180, 443);
             treeViewProfiles.TabIndex = 1;
             treeViewProfiles.AfterSelect += treeViewProfiles_AfterSelect;
             treeViewProfiles.NodeMouseDoubleClick += treeViewProfiles_NodeMouseDoubleClick;
@@ -100,8 +102,30 @@ namespace RDP_Portal {
             textBoxName.Location = new System.Drawing.Point(200, 113);
             textBoxName.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
             textBoxName.Name = "textBoxName";
+            textBoxName.PlaceholderText = "名称（必填）";
             textBoxName.Size = new System.Drawing.Size(416, 23);
             textBoxName.TabIndex = 2;
+            // 
+            // textBoxSearch
+            // 
+            textBoxSearch.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left;
+            textBoxSearch.Location = new System.Drawing.Point(12, 113);
+            textBoxSearch.Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
+            textBoxSearch.Name = "textBoxSearch";
+            textBoxSearch.PlaceholderText = "搜索名称或主机";
+            textBoxSearch.Size = new System.Drawing.Size(180, 23);
+            textBoxSearch.TabIndex = 1;
+            // 
+            // labelEmptyState
+            // 
+            labelEmptyState.Anchor = System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left | System.Windows.Forms.AnchorStyles.Right;
+            labelEmptyState.ForeColor = System.Drawing.SystemColors.GrayText;
+            labelEmptyState.Location = new System.Drawing.Point(200, 150);
+            labelEmptyState.Name = "labelEmptyState";
+            labelEmptyState.Size = new System.Drawing.Size(416, 160);
+            labelEmptyState.TabIndex = 0;
+            labelEmptyState.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+            labelEmptyState.Visible = false;
             // 
             // panelSettings
             // 
@@ -527,6 +551,8 @@ namespace RDP_Portal {
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             BackColor = System.Drawing.SystemColors.Control;
             ClientSize = new System.Drawing.Size(628, 658);
+            Controls.Add(labelEmptyState);
+            Controls.Add(textBoxSearch);
             Controls.Add(panelSettings);
             Controls.Add(textBoxName);
             Controls.Add(treeViewProfiles);
@@ -551,6 +577,8 @@ namespace RDP_Portal {
         }
 
         private System.Windows.Forms.PictureBox pictureBox1;
+        private System.Windows.Forms.TextBox textBoxSearch;
+        private System.Windows.Forms.Label labelEmptyState;
         private System.Windows.Forms.TreeView treeViewProfiles;
         private System.Windows.Forms.TextBox textBoxName;
         private System.Windows.Forms.Panel panelSettings;
