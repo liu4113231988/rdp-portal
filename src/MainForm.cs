@@ -1126,7 +1126,7 @@ namespace RDP_Portal
 
             foreach (Profile p in _config!.Profiles)
             {
-                sb.AppendLine($"\"{EscapeCsv(p.Name)}\",\"{EscapeCsv(p.Computer)}\",\"{EscapeCsv(p.Username)}\",\"{EscapeCsv(p.Domain)}\",\"{EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
+                sb.AppendLine($"\"{StringUtil.EscapeCsv(p.Name)}\",\"{StringUtil.EscapeCsv(p.Computer)}\",\"{StringUtil.EscapeCsv(p.Username)}\",\"{StringUtil.EscapeCsv(p.Domain)}\",\"{StringUtil.EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
             }
 
             File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
@@ -1146,12 +1146,6 @@ namespace RDP_Portal
             File.WriteAllText(path, json);
             Logger.Info($"Exported {exportData.Profiles.Count} profiles and {exportData.Groups.Count} groups to JSON: {path}");
             MessageBox.Show($"Exported {exportData.Profiles.Count} profiles and {exportData.Groups.Count} groups to {path}");
-        }
-
-        private static string EscapeCsv(string value)
-        {
-            if (value == null) return "";
-            return value.Replace("\"", "\"\"");
         }
 
         private void buttonImport_Click(object sender, EventArgs e)
