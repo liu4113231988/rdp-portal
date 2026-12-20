@@ -585,7 +585,7 @@ namespace RDP_Portal
         }
 
 
-        private void buttonConnect_Click(object sender, EventArgs e)
+        private async void buttonConnect_Click(object sender, EventArgs e)
         {
             var profile = GetSelectedProfile();
 
@@ -596,7 +596,18 @@ namespace RDP_Portal
                 return;
             }
 
-            if (!PingHost(profile.Computer))
+            bool reachable;
+            buttonConnect.Enabled = false;
+            try
+            {
+                reachable = await IsHostReachableAsync(profile.Computer);
+            }
+            finally
+            {
+                buttonConnect.Enabled = !EditMode;
+            }
+
+            if (!reachable)
             {
                 var result = MessageBox.Show(
                     $"主机 '{profile.Computer}' 无法访问（ping 失败），是否仍然连接？",
@@ -644,12 +655,46 @@ namespace RDP_Portal
             }
         }
 
-        private bool PingHost(string host)
+        /// <summary>
+        /// 连接前探测主机是否可达：优先 TCP 3389（更接近真实可用性，ICMP 常被防火墙拦截），
+        /// 失败再退回 ping。整体异步执行，避免冻结 UI。
+        /// </summary>
+        private static async Task<bool> IsHostReachableAsync(string computer, int timeoutMs = 1500)
         {
+            var host = computer;
+            var port = 3389;
+
+            var separator = computer.LastIndexOf(':');
+            if (separator > 0 && separator < computer.Length - 1
+                && int.TryParse(computer.Substring(separator + 1), out var parsedPort))
+            {
+                host = computer.Substring(0, separator);
+                port = parsedPort;
+            }
+
+            var tcpOk = await Task.Run(() =>
+            {
+                try
+                {
+                    using var client = new System.Net.Sockets.TcpClient();
+                    var connect = client.ConnectAsync(host, port);
+                    return connect.Wait(timeoutMs) && client.Connected;
+                }
+                catch
+                {
+                    return false;
+                }
+            });
+
+            if (tcpOk)
+            {
+                return true;
+            }
+
             try
             {
                 using var ping = new System.Net.NetworkInformation.Ping();
-                var reply = ping.Send(host, 2000);
+                var reply = await ping.SendPingAsync(host, timeoutMs);
                 return reply.Status == System.Net.NetworkInformation.IPStatus.Success;
             }
             catch
