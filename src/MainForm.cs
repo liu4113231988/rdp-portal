@@ -20,6 +20,12 @@ namespace RDP_Portal
         private bool _editMode = false;
         private Profile? selectedProfile = null;
 
+        /// <summary>进入编辑态时的表单快照，用于判断是否有未保存修改。</summary>
+        private string _formSnapshot = "";
+
+        /// <summary>树重建/程序化切换选中时临时屏蔽"未保存"提示。</summary>
+        private bool _suppressLeavePrompt = false;
+
         public MainForm()
         {
             try
@@ -136,6 +142,17 @@ namespace RDP_Portal
             }
 
             PopulateTree();
+
+            // 切换选中项前先确认未保存的修改，避免静默丢弃
+            treeViewProfiles.BeforeSelect += (s, ev) =>
+            {
+                if (!_suppressLeavePrompt && ev.Node != treeViewProfiles.SelectedNode && !ConfirmLeaveDirty())
+                {
+                    ev.Cancel = true;
+                }
+            };
+
+            textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
 
             checkBoxKeepOpening.Checked = _config.KeepOpening;
 
@@ -463,11 +480,20 @@ namespace RDP_Portal
             {
                 _editMode = value;
 
-                buttonSave.Visible = value;
-                buttonCancel.Visible = value;
+                // 保存/取消常驻，只切换可用性，避免进入编辑态时按钮区出现/消失造成跳动
+                buttonSave.Enabled = value;
+                buttonCancel.Enabled = value;
                 buttonOptions.Enabled = !value;
 
                 buttonConnect.Enabled = !value;
+
+                // 编辑态下回车不应直接发起连接，避免改了一半就连接
+                AcceptButton = value ? null : buttonConnect;
+
+                if (value)
+                {
+                    _formSnapshot = CaptureFormState();
+                }
 
                 textBoxName.Enabled = value;
                 textBoxComputer.Enabled = value;
@@ -490,6 +516,11 @@ namespace RDP_Portal
 
         private void AddNewProfile()
         {
+            if (!ConfirmLeaveDirty())
+            {
+                return;
+            }
+
             var profile = new Profile();
             profile.JustAdded = true;
 
@@ -669,6 +700,138 @@ namespace RDP_Portal
 
             // Load advanced settings
             LoadAdvancedSettings(profile);
+
+            _formSnapshot = CaptureFormState();
+        }
+
+        /// <summary>把编辑区所有可编辑字段拼成快照，用于判断是否有未保存修改。</summary>
+        private string CaptureFormState()
+        {
+            var sb = new StringBuilder();
+            sb.Append(textBoxName.Text).Append('\u001f')
+              .Append(textBoxComputer.Text).Append('\u001f')
+              .Append(textBoxUsername.Text).Append('\u001f')
+              .Append(textBoxPassword.Text).Append('\u001f')
+              .Append(textBoxDomain.Text).Append('\u001f')
+              .Append(comboBoxResolution.Text).Append('\u001f')
+              .Append(comboBoxScreenMode.SelectedIndex).Append('\u001f')
+              .Append(comboBoxColorDepth.SelectedIndex).Append('\u001f')
+              .Append(comboBoxAudioMode.SelectedIndex).Append('\u001f')
+              .Append(checkBoxRedirectPrinters.Checked).Append('\u001f')
+              .Append(checkBoxRedirectClipboard.Checked).Append('\u001f')
+              .Append(checkBoxRedirectDrives.Checked).Append('\u001f')
+              .Append(checkBoxRedirectPorts.Checked).Append('\u001f')
+              .Append(checkBoxRedirectSmartCards.Checked).Append('\u001f')
+              .Append(checkBoxPromptCredentials.Checked);
+            return sb.ToString();
+        }
+
+        private bool HasUnsavedChanges()
+        {
+            return EditMode && CaptureFormState() != _formSnapshot;
+        }
+
+        /// <summary>
+        /// 离开当前编辑项前的确认；返回 false 表示用户取消，调用方应阻止本次离开。
+        /// </summary>
+        private bool ConfirmLeaveDirty()
+        {
+            if (_suppressLeavePrompt || !HasUnsavedChanges())
+            {
+                return true;
+            }
+
+            var result = MessageBox.Show(
+                $"「{selectedProfile?.Name}」有未保存的修改，是否保存？",
+                "未保存的修改",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+
+            if (result == DialogResult.Cancel)
+            {
+                return false;
+            }
+
+            if (result == DialogResult.Yes)
+            {
+                buttonSave_Click(this, EventArgs.Empty);
+                return !EditMode; // 校验未通过时会停留在编辑态，不允许离开
+            }
+
+            // 放弃修改：回到数据库里的值
+            _suppressLeavePrompt = true;
+            try
+            {
+                SelectProfile(true);
+                EditMode = false;
+            }
+            finally
+            {
+                _suppressLeavePrompt = false;
+            }
+
+            return true;
+        }
+
+        /// <summary>保存前的输入校验；返回 null 表示通过。</summary>
+        private string? ValidateProfileInput(Profile profile, string name, string computer)
+        {
+            var trimmedName = name.Trim();
+            var trimmedComputer = computer.Trim();
+
+            if (trimmedName.Length == 0)
+            {
+                return "名称不能为空。";
+            }
+
+            if (trimmedComputer.Length == 0)
+            {
+                return "主机地址不能为空（可写成 host 或 host:端口）。";
+            }
+
+            if (trimmedComputer.Any(char.IsWhiteSpace))
+            {
+                return "主机地址不能包含空格。";
+            }
+
+            var duplicated = _config?.Profiles.Any(p => !ReferenceEquals(p, profile)
+                && string.Equals(p.Name.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase)) ?? false;
+
+            if (duplicated)
+            {
+                return $"已经存在名为「{trimmedName}」的条目，请换一个名称。";
+            }
+
+            return null;
+        }
+
+        /// <summary>改名后清理旧的 .rdp 文件，避免遗留文件与同名条目共用。</summary>
+        private static void DeleteReplacedRdpFile(string oldFilename, string newFilename)
+        {
+            if (String.IsNullOrWhiteSpace(oldFilename))
+            {
+                return;
+            }
+
+            var oldPath = Config.ResolveRdpFilename(oldFilename);
+            var newPath = Config.ResolveRdpFilename(newFilename);
+
+            if (String.IsNullOrWhiteSpace(oldPath) || String.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            try
+            {
+                if (File.Exists(oldPath))
+                {
+                    File.Delete(oldPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"Failed to remove old RDP file: {oldPath} ({ex.Message})");
+            }
         }
 
         private void LoadAdvancedSettings(Profile profile)
@@ -799,15 +962,31 @@ namespace RDP_Portal
 
             try
             {
+                var validationError = ValidateProfileInput(profile, textBoxName.Text, textBoxComputer.Text);
+                if (validationError != null)
+                {
+                    MessageBox.Show(validationError, "Cannot save", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                var oldFilename = profile.Filename;
+                var oldName = profile.Name;
+
                 profile.JustAdded = false;
 
-                profile.Name = textBoxName.Text;
-                profile.Computer = textBoxComputer.Text;
+                profile.Name = textBoxName.Text.Trim();
+                profile.Computer = textBoxComputer.Text.Trim();
                 profile.Username = textBoxUsername.Text;
                 profile.Password = textBoxPassword.Text;
                 profile.Domain = textBoxDomain.Text;
 
                 SaveAdvancedSettings(profile);
+
+                // 改名后让 .rdp 文件名跟随，避免旧文件残留并与同名条目共用文件
+                if (!string.Equals(oldName, profile.Name, StringComparison.Ordinal) && !String.IsNullOrWhiteSpace(oldFilename))
+                {
+                    profile.Filename = "";
+                }
 
                 // Try to prepare RDP file but do not let file I/O failures prevent DB save
                 try
@@ -818,6 +997,8 @@ namespace RDP_Portal
                 {
                     Logger.Error($"PrepareRdpFile failed for profile: {profile.Name}", ex);
                 }
+
+                DeleteReplacedRdpFile(oldFilename, profile.Filename);
 
                 // Persist to database
                 _config!.Save();
@@ -891,6 +1072,12 @@ namespace RDP_Portal
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (!ConfirmLeaveDirty())
+            {
+                e.Cancel = true;
+                return;
+            }
+
             try
             {
                 _config!.WindowLeft = Left;
