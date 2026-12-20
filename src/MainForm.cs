@@ -154,6 +154,7 @@ namespace RDP_Portal
             textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
 
             checkBoxKeepOpening.Checked = _config.KeepOpening;
+            labelStatus.Text = $"就绪 · {_config.Profiles.Count} 个条目 · {(_config.Groups?.Count ?? 0)} 个分组";
             // Restore window position and size
             if (_config.WindowLeft >= 0 && _config.WindowTop >= 0)
             {
@@ -644,6 +645,7 @@ namespace RDP_Portal
             {
                 Logger.Info($"Connecting to {profile.Computer} with profile {profile.Name}");
                 new ProfileRepository(new DatabaseContext()).InsertHistory(profile);
+                labelStatus.Text = $"已连接：{profile.Name} — {profile.Computer}";
                 var exeProcess = Process.Start(startInfo) ?? throw new InvalidOperationException();
                 _ = Task.Run(() =>
                 {
@@ -1355,6 +1357,7 @@ namespace RDP_Portal
             try
             {
                 var path = AppBackup.CreateBackup();
+                labelStatus.Text = "备份完成：" + Path.GetFileName(path);
                 MessageBox.Show("Backup created:" + Environment.NewLine + path, "Backup",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -1387,6 +1390,7 @@ namespace RDP_Portal
                 }
 
                 var count = AppBackup.RestoreBackup(ofd.FileName);
+                labelStatus.Text = "已恢复备份，重启后生效";
                 MessageBox.Show($"Restored {count} file(s). Please restart RDP Portal.", "Restore",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             }

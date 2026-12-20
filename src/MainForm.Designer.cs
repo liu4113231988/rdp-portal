@@ -15,6 +15,8 @@ namespace RDP_Portal {
         {
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
             pictureBox1 = new System.Windows.Forms.PictureBox();
+            statusStrip = new System.Windows.Forms.StatusStrip();
+            labelStatus = new System.Windows.Forms.ToolStripStatusLabel();
             textBoxSearch = new System.Windows.Forms.TextBox();
             labelEmptyState = new System.Windows.Forms.Label();
             treeViewProfiles = new System.Windows.Forms.TreeView();
@@ -126,6 +128,23 @@ namespace RDP_Portal {
             labelEmptyState.TabIndex = 0;
             labelEmptyState.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
             labelEmptyState.Visible = false;
+            // 
+            // statusStrip
+            // 
+            statusStrip.Dock = System.Windows.Forms.DockStyle.Bottom;
+            statusStrip.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
+            labelStatus});
+            statusStrip.Location = new System.Drawing.Point(0, 658);
+            statusStrip.Name = "statusStrip";
+            statusStrip.Size = new System.Drawing.Size(628, 22);
+            statusStrip.TabIndex = 20;
+            // 
+            // labelStatus
+            // 
+            labelStatus.Name = "labelStatus";
+            labelStatus.Spring = true;
+            labelStatus.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            labelStatus.Text = "就绪";
             // 
             // panelSettings
             // 
@@ -550,8 +569,9 @@ namespace RDP_Portal {
             AutoScaleDimensions = new System.Drawing.SizeF(7F, 17F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             BackColor = System.Drawing.SystemColors.Control;
-            ClientSize = new System.Drawing.Size(628, 658);
+            ClientSize = new System.Drawing.Size(628, 680);
             Controls.Add(labelEmptyState);
+            Controls.Add(statusStrip);
             Controls.Add(textBoxSearch);
             Controls.Add(panelSettings);
             Controls.Add(textBoxName);
@@ -560,7 +580,7 @@ namespace RDP_Portal {
             Controls.Add(panelBottom);
             Icon = (System.Drawing.Icon)resources.GetObject("$this.Icon");
             Margin = new System.Windows.Forms.Padding(4, 5, 4, 5);
-            MinimumSize = new System.Drawing.Size(600, 697);
+            MinimumSize = new System.Drawing.Size(600, 720);
             Name = "MainForm";
             Text = "RDP Portal";
             FormClosing += MainForm_FormClosing;
@@ -577,6 +597,8 @@ namespace RDP_Portal {
         }
 
         private System.Windows.Forms.PictureBox pictureBox1;
+        private System.Windows.Forms.StatusStrip statusStrip;
+        private System.Windows.Forms.ToolStripStatusLabel labelStatus;
         private System.Windows.Forms.TextBox textBoxSearch;
         private System.Windows.Forms.Label labelEmptyState;
         private System.Windows.Forms.TreeView treeViewProfiles;
