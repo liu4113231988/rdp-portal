@@ -154,7 +154,7 @@ namespace RDP_Portal
             textBoxSearch.TextChanged += (s, ev) => ApplyFilter();
 
             checkBoxKeepOpening.Checked = _config.KeepOpening;
-            labelStatus.Text = $"就绪 · {_config.Profiles.Count} 个条目 · {(_config.Groups?.Count ?? 0)} 个分组";
+            UpdateStatusSummary();
             // Restore window position and size
             if (_config.WindowLeft >= 0 && _config.WindowTop >= 0)
             {
@@ -1046,6 +1046,7 @@ namespace RDP_Portal
                 // Persist to database
                 _config!.Save();
                 EditMode = false;
+                UpdateStatusSummary();
 
                 Logger.Info($"Saved profile: {profile.Name}");
 
@@ -1268,20 +1269,13 @@ namespace RDP_Portal
             return GroupNameOfNode(node.Parent);
         }
 
-        /// <summary>导出列顺序，无表头的 CSV 按此顺序解析。</summary>
-        private static readonly string[] CsvColumns =
-        {
-            "Name", "Computer", "Username", "Domain", "GroupName", "DesktopWidth", "DesktopHeight",
-            "ScreenMode", "ColorDepth", "AudioMode", "RedirectPrinters", "RedirectClipboard",
-            "RedirectDrives", "RedirectPorts", "RedirectSmartCards", "PromptForCredentials"
-        };
-
         private void ImportCsv(string path)
         {
-            List<Profile> profiles;
+            List<CsvProfileRow> rows;
+            int skipped;
             try
             {
-                profiles = ParseCsvProfiles(File.ReadAllText(path));
+                rows = CsvProfiles.Parse(File.ReadAllText(path), _config!.Profiles.Select(p => p.Name), out skipped);
             }
             catch (Exception ex)
             {
@@ -1290,11 +1284,32 @@ namespace RDP_Portal
                 return;
             }
 
-            if (profiles.Count == 0)
+            if (rows.Count == 0)
             {
-                ShowError("导入失败", "CSV 中没有有效条目。", "至少需要 Name 与 Computer 两列。");
+                ShowError("导入失败", "CSV 中没有可导入的条目。",
+                    "每行至少需要 Name 与 Computer，且名称不能与现有条目重复。");
                 return;
             }
+
+            var profiles = rows.Select(r => new Profile
+            {
+                Name = r.Name,
+                Computer = r.Computer,
+                Username = r.Username,
+                Domain = r.Domain,
+                GroupName = r.GroupName,
+                DesktopWidth = r.DesktopWidth,
+                DesktopHeight = r.DesktopHeight,
+                ScreenMode = r.ScreenMode,
+                ColorDepth = r.ColorDepth,
+                AudioMode = r.AudioMode,
+                RedirectPrinters = r.RedirectPrinters,
+                RedirectClipboard = r.RedirectClipboard,
+                RedirectDrives = r.RedirectDrives,
+                RedirectPorts = r.RedirectPorts,
+                RedirectSmartCards = r.RedirectSmartCards,
+                PromptForCredentials = r.PromptForCredentials
+            }).ToList();
 
             // 导入的 .rdp 属于原机器，清空后按当前名称重新生成
             foreach (var profile in profiles)
@@ -1304,91 +1319,18 @@ namespace RDP_Portal
 
             _config!.ImportProfiles(profiles);
             PopulateTree(_config.Profiles.LastOrDefault());
-            labelStatus.Text = $"已导入 {profiles.Count} 个条目";
 
-            MessageBox.Show($"已导入 {profiles.Count} 个条目。", "导入完成",
+            var summary = $"已导入 {profiles.Count} 个条目"
+                + (skipped > 0 ? $"，跳过 {skipped} 行（缺字段或重名）" : "");
+            labelStatus.Text = summary;
+
+            MessageBox.Show(summary + "。", "导入完成",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        /// <summary>
-        /// 把导出格式的 CSV 映射为条目：首行含 Name 与 Computer 时按列名匹配，
-        /// 否则按导出顺序解析；缺少必填列的行走跳过。
-        /// </summary>
-        private static List<Profile> ParseCsvProfiles(string text)
+        private void UpdateStatusSummary()
         {
-            var rows = Csv.Parse(text);
-            var result = new List<Profile>();
-            if (rows.Count == 0)
-            {
-                return result;
-            }
-
-            var header = rows[0];
-            var hasHeader = header.Any(c => string.Equals(c.Trim(), "Name", StringComparison.OrdinalIgnoreCase))
-                && header.Any(c => string.Equals(c.Trim(), "Computer", StringComparison.OrdinalIgnoreCase));
-
-            int IndexOf(string column)
-            {
-                if (!hasHeader)
-                {
-                    return Array.IndexOf(CsvColumns, column);
-                }
-
-                for (var i = 0; i < header.Count; i++)
-                {
-                    if (string.Equals(header[i].Trim(), column, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return i;
-                    }
-                }
-
-                return -1;
-            }
-
-            string Field(List<string> row, string column)
-            {
-                var index = IndexOf(column);
-                return index >= 0 && index < row.Count ? row[index].Trim() : "";
-            }
-
-            int FieldInt(List<string> row, string column, int fallback)
-            {
-                var raw = Field(row, column);
-                return Int32.TryParse(raw, out var value) ? value : fallback;
-            }
-
-            for (var i = hasHeader ? 1 : 0; i < rows.Count; i++)
-            {
-                var row = rows[i];
-                var name = Field(row, "Name");
-                var computer = Field(row, "Computer");
-                if (name.Length == 0 || computer.Length == 0)
-                {
-                    continue;
-                }
-
-                result.Add(new Profile
-                {
-                    Name = name,
-                    Computer = computer,
-                    Username = Field(row, "Username"),
-                    Domain = Field(row, "Domain"),
-                    GroupName = Field(row, "GroupName"),
-                    DesktopWidth = FieldInt(row, "DesktopWidth", 1280),
-                    DesktopHeight = FieldInt(row, "DesktopHeight", 720),
-                    ScreenMode = FieldInt(row, "ScreenMode", 1),
-                    ColorDepth = FieldInt(row, "ColorDepth", 24),
-                    AudioMode = FieldInt(row, "AudioMode", 0),
-                    RedirectPrinters = FieldInt(row, "RedirectPrinters", 1),
-                    RedirectClipboard = FieldInt(row, "RedirectClipboard", 1),
-                    RedirectDrives = FieldInt(row, "RedirectDrives", 0),
-                    RedirectPorts = FieldInt(row, "RedirectPorts", 0),
-                    RedirectSmartCards = FieldInt(row, "RedirectSmartCards", 0),
-                    PromptForCredentials = FieldInt(row, "PromptForCredentials", 0)
-                });
-            }
-
-            return result;
+            labelStatus.Text = $"就绪 · {_config?.Profiles.Count ?? 0} 个条目 · {_config?.Groups?.Count ?? 0} 个分组";
         }
 
         /// <summary>按最近的连接历史填充子菜单；条目已删除时置灰。</summary>
@@ -1720,9 +1662,11 @@ namespace RDP_Portal
 
         private void ExportJson(string path)
         {
+            var groups = _config!.Groups ?? new List<Group>();
             var exportData = new
             {
-                Groups = _config!.Groups,
+                schemaVersion = 1,
+                Groups = groups,
                 Profiles = _config.Profiles.Cast<Profile>().ToList()
             };
 
@@ -1754,6 +1698,13 @@ namespace RDP_Portal
                         try
                         {
                             var jo = Newtonsoft.Json.Linq.JObject.Parse(json);
+                            var schemaVersion = jo.Value<int?>("schemaVersion");
+                            if (schemaVersion.HasValue && schemaVersion.Value > 1)
+                            {
+                                ShowError("导入失败", "不支持的文件版本。",
+                                    $"文件 schemaVersion={schemaVersion.Value}，当前程序仅支持 1。");
+                                return;
+                            }
                             if (jo["Profiles"] != null)
                             {
                                 profileList = jo["Profiles"]?.ToObject<List<Profile>>();
