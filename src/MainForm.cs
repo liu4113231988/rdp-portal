@@ -1586,7 +1586,7 @@ namespace RDP_Portal
                 sb.AppendLine($"\"{StringUtil.EscapeCsv(p.Name)}\",\"{StringUtil.EscapeCsv(p.Computer)}\",\"{StringUtil.EscapeCsv(p.Username)}\",\"{StringUtil.EscapeCsv(p.Domain)}\",\"{StringUtil.EscapeCsv(p.GroupName)}\",{p.DesktopWidth},{p.DesktopHeight},{p.ScreenMode},{p.ColorDepth},{p.AudioMode},{p.RedirectPrinters},{p.RedirectClipboard},{p.RedirectDrives},{p.RedirectPorts},{p.RedirectSmartCards},{p.PromptForCredentials}");
             }
 
-            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
             Logger.Info($"Exported {_config.Profiles.Count} profiles to CSV: {path}");
             MessageBox.Show($"Exported {_config.Profiles.Count} profiles to {path}");
         }
@@ -1677,6 +1677,12 @@ namespace RDP_Portal
 
                         if (profileList != null && profileList.Count > 0)
                         {
+                            // 导入的 .rdp 属于原机器，重置后按当前名称在本地重新生成
+                            foreach (var importedProfile in profileList)
+                            {
+                                importedProfile.Filename = "";
+                            }
+
                             var validation = ValidateProfiles(profileList);
                             if (validation.HasIssues)
                             {
