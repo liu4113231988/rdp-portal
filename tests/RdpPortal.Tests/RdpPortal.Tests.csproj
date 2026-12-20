@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+  <!--
+    主工程是 net10.0-windows + WinForms，无法在 Linux/CI(ubuntu) 上引用运行。
+    这里直接链接纯逻辑源文件（不复制），保证测试的就是生产代码本身。
+  -->
+  <ItemGroup>
+    <Compile Include="../../src/StringUtil.cs" Link="src/StringUtil.cs" />
+    <Compile Include="../../src/RdpFile.cs" Link="src/RdpFile.cs" />
+    <Compile Include="../../src/GroupLayout.cs" Link="src/GroupLayout.cs" />
+  </ItemGroup>
+
+</Project>
