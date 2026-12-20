@@ -285,7 +285,9 @@ namespace RDP_Portal
                     {
                         p.Delete();
                         _config.DeleteProfile(p);
-                        PopulateTree();
+
+                        selectedProfile = null;
+                        PopulateTree(selectProfile: _config!.Profiles.FirstOrDefault());
                     }
                 }
                 else
@@ -318,7 +320,8 @@ namespace RDP_Portal
                             }
                         }
 
-                        PopulateTree();
+                        selectedProfile = null;
+                        PopulateTree(selectProfile: _config!.Profiles.FirstOrDefault());
                     }
                 }
             });
@@ -744,25 +747,31 @@ namespace RDP_Portal
 
         private void buttonDelete_Click(object sender, EventArgs e)
         {
+            if (treeViewProfiles.SelectedNode?.Tag is not Profile toDelete)
+            {
+                return;
+            }
+
             var confirmResult = MessageBox.Show(
                 "Are you sure to delete this profile?",
                 "Confirm",
                 MessageBoxButtons.YesNo);
 
-            if (confirmResult == DialogResult.Yes)
+            if (confirmResult != DialogResult.Yes)
             {
-                if (treeViewProfiles.SelectedNode != null && treeViewProfiles.SelectedNode.Tag is Profile toDelete)
-                {
-                    toDelete.Delete();
-                    _config!.DeleteProfile(toDelete);
-                    PopulateTree();
+                return;
+            }
 
-                    if (_config.Profiles.Count == 0)
-                    {
-                        AddNewProfile();
-                        PopulateTree();
-                    }
-                }
+            toDelete.Delete();
+            _config!.DeleteProfile(toDelete);
+
+            // 清空选中态，避免右侧仍能对已删除的条目发起连接
+            selectedProfile = null;
+            PopulateTree(selectProfile: _config.Profiles.FirstOrDefault());
+
+            if (_config.Profiles.Count == 0)
+            {
+                AddNewProfile();
             }
         }
 
